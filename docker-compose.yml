@@ -37,7 +37,7 @@ services:
     container_name: sheetvision-db
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${DB_PORT:-54327}:5432"
+      - "0.0.0.0:${DB_PORT:-54327}:5432"
     environment:
       POSTGRES_DB: ${DB_NAME:-sheetvision}
       POSTGRES_USER: ${DB_USER:-sheetvision}
