@@ -6,8 +6,8 @@
 # Koneksi MariaDB ERP (server yang sama, app di container):
 #   1. Service app join network Frappe (FRAPPE_DOCKER_NETWORK di .env, default docker_default).
 #   2. Di UI SheetVision: Host mariadb, Port 3306, database site _xxxxxxxx.
-#   3. Tidak perlu publish port MariaDB ke host (127.0.0.1:3307 tidak reach dari container).
-#   4. Dev laptop + SSH tunnel: Host 127.0.0.1 Port 3307.
+#   3. MariaDB Frappe di stack terpisah — buka port 3307 di compose Frappe (bukan file ini).
+#   4. Dev laptop: set SQL_HOST_ALIASES / SQL_PORT_ALIASES di .env (lihat .env.example).
 #
 # Persiapan:
 #   cp .env.example .env
@@ -37,7 +37,7 @@ services:
     container_name: sheetvision-db
     restart: unless-stopped
     ports:
-      - "0.0.0.0:${DB_PORT:-54327}:5432"
+      - "${DB_PUBLISH_BIND:-0.0.0.0}:${DB_PORT:-54327}:5432"
     environment:
       POSTGRES_DB: ${DB_NAME:-sheetvision}
       POSTGRES_USER: ${DB_USER:-sheetvision}
@@ -62,7 +62,7 @@ services:
     container_name: sheetvision-analytics-db
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${ANALYTICS_DB_PORT:-54328}:5432"
+      - "${DB_PUBLISH_BIND:-0.0.0.0}:${ANALYTICS_DB_PORT:-54328}:5432"
     environment:
       POSTGRES_DB: ${ANALYTICS_DB_NAME:-iot_analytics}
       POSTGRES_USER: ${ANALYTICS_DB_USER:-iot_admin}
@@ -90,7 +90,7 @@ services:
     container_name: sheetvision-mysql-analytics-db
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${MYSQL_ANALYTICS_DB_PORT:-33068}:3306"
+      - "${DB_PUBLISH_BIND:-0.0.0.0}:${MYSQL_ANALYTICS_DB_PORT:-33068}:3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ANALYTICS_DB_PASSWORD:?Set MYSQL_ANALYTICS_DB_PASSWORD in .env}
       MYSQL_DATABASE: ${MYSQL_ANALYTICS_DB_NAME:-retail_analytics}
