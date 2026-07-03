@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>SheetVision — Offline</title>
+    <style>
+      :root { color-scheme: light; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: #f1f5f9;
+        color: #0f172a;
+        padding: 1.5rem;
+      }
+      .card {
+        max-width: 22rem;
+        text-align: center;
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        padding: 2rem 1.5rem;
+        box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+      }
+      .badge {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 1rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 16px;
+        background: linear-gradient(135deg, #4f46e5, #7c3aed);
+        color: #fff;
+        font-weight: 700;
+        font-size: 1.1rem;
+      }
+      h1 { font-size: 1.1rem; margin: 0 0 0.5rem; }
+      p { font-size: 0.85rem; color: #64748b; line-height: 1.5; margin: 0 0 1.25rem; }
+      button {
+        border: none;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #4f46e5, #7c3aed);
+        color: #fff;
+        font-weight: 600;
+        font-size: 0.875rem;
+        padding: 0.7rem 1.25rem;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="badge">SV</div>
+      <h1>Tidak ada koneksi</h1>
+      <p>SheetVision butuh internet untuk memuat data dashboard. Periksa koneksi Anda lalu coba lagi.</p>
+      <button onclick="location.reload()">Coba lagi</button>
+    </div>
+  </body>
+</html>

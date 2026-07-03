@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Pencil,
   Loader2,
+  X,
 } from "lucide-react";
 import { truncateUrl, deriveSheetLabel } from "@/lib/sheet-storage";
 import { detectSourcesKind, formatDbTableLabel, databaseKindLabel } from "@/lib/data-source-labels";
@@ -41,6 +42,8 @@ interface SheetManagerMenuProps {
   onReload: () => void;
   onOpenSettings: () => void;
   className?: string;
+  /** `bottom-sheet` for sidebar/mobile; `dropdown` for header; `auto` picks by viewport */
+  panelMode?: "auto" | "dropdown" | "bottom-sheet";
 }
 
 const PANEL_WIDTH = 360;
@@ -68,6 +71,7 @@ export function SheetManagerMenu({
   onReload,
   onOpenSettings,
   className,
+  panelMode = "auto",
 }: SheetManagerMenuProps) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -75,7 +79,8 @@ export function SheetManagerMenu({
   const [sheetInput, setSheetInput] = useState("");
   const [tableSearchQuery, setTableSearchQuery] = useState("");
   const [copied, setCopied] = useState(false);
-  const [position, setPosition] = useState({ top: 0, left: 0 });
+  const [position, setPosition] = useState({ top: 0, left: 0, maxHeight: 420 });
+  const [useBottomSheet, setUseBottomSheet] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -110,10 +115,31 @@ export function SheetManagerMenu({
   const updatePosition = () => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
+    const viewportH = window.innerHeight;
+    const spaceBelow = viewportH - rect.bottom - 16;
+    const shouldUseBottomSheet =
+      panelMode === "bottom-sheet" ||
+      (panelMode === "auto" &&
+        (window.innerWidth < 768 || spaceBelow < 280 || rect.top > viewportH * 0.55));
+
+    setUseBottomSheet(shouldUseBottomSheet);
+    if (shouldUseBottomSheet) return;
+
     let left = rect.right - PANEL_WIDTH;
     left = Math.max(8, Math.min(left, window.innerWidth - PANEL_WIDTH - 8));
-    setPosition({ top: rect.bottom + 8, left });
+    const openUp = spaceBelow < 280 && rect.top > spaceBelow;
+    const maxHeight = Math.min(420, openUp ? rect.top - 24 : spaceBelow);
+    const top = openUp ? Math.max(8, rect.top - maxHeight - 8) : rect.bottom + 8;
+    setPosition({ top, left, maxHeight: Math.max(200, maxHeight) });
   };
+
+  useEffect(() => {
+    if (!open || !useBottomSheet) return;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [open, useBottomSheet]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -162,19 +188,8 @@ export function SheetManagerMenu({
         : `${sheetUrls.length} sheet · digabung (union)`
       : "1 sheet aktif";
 
-  const panel = open && mounted && (
-    <div
-      ref={panelRef}
-      role="dialog"
-      aria-label={isDatabase ? "Kelola tabel database" : "Kelola Google Sheet"}
-      className="layer-dropdown animate-fade-in fixed overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/10"
-      style={{ top: position.top, left: position.left, width: PANEL_WIDTH }}
-    >
-      <div className="border-b border-slate-100 bg-slate-50/80 px-4 py-3">
-        <p className="text-sm font-semibold text-slate-900">{panelTitle}</p>
-        <p className="mt-0.5 text-[10px] text-slate-500">{panelSubtitle}</p>
-      </div>
-
+  const panelBody = (
+    <>
       {!isDatabase && (
         <div className="flex border-b border-slate-100 p-1">
           <button
@@ -470,8 +485,60 @@ export function SheetManagerMenu({
           </button>
         </div>
       )}
-    </div>
+    </>
   );
+
+  const panel = open && mounted && (useBottomSheet ? (
+    <div className="layer-modal fixed inset-0 z-[99990] flex items-end justify-center">
+      <button
+        type="button"
+        aria-label="Tutup"
+        className="absolute inset-0 cursor-pointer bg-slate-900/40 backdrop-blur-[2px]"
+        onClick={() => setOpen(false)}
+      />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-label={isDatabase ? "Kelola tabel database" : "Kelola Google Sheet"}
+        className="chat-pop-in relative flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white pb-safe shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-slate-900">{panelTitle}</p>
+            <p className="mt-0.5 text-[10px] text-slate-500">{panelSubtitle}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label="Tutup"
+            className="touch-target shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto">{panelBody}</div>
+      </div>
+    </div>
+  ) : (
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-label={isDatabase ? "Kelola tabel database" : "Kelola Google Sheet"}
+      className="layer-dropdown animate-fade-in fixed flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/10"
+      style={{
+        top: position.top,
+        left: position.left,
+        width: PANEL_WIDTH,
+        maxHeight: position.maxHeight,
+      }}
+    >
+      <div className="shrink-0 border-b border-slate-100 bg-slate-50/80 px-4 py-3">
+        <p className="text-sm font-semibold text-slate-900">{panelTitle}</p>
+        <p className="mt-0.5 text-[10px] text-slate-500">{panelSubtitle}</p>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">{panelBody}</div>
+    </div>
+  ));
 
   const triggerLabel = isDatabase
     ? isMulti
@@ -493,6 +560,7 @@ export function SheetManagerMenu({
         }}
         className={cn(
           "flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors",
+          className?.includes("w-full") && "w-full justify-center",
           open
             ? isDatabase
               ? "border-violet-400 bg-violet-50 text-violet-700"
@@ -507,8 +575,8 @@ export function SheetManagerMenu({
         ) : (
           <Sheet className="h-3.5 w-3.5 text-indigo-500" />
         )}
-        <span className="hidden sm:inline">{triggerLabel}</span>
-        <span className="sm:hidden">{isDatabase ? "Tabel" : "Sheet"}</span>
+        <span className="hidden lg:inline">{triggerLabel}</span>
+        <span className="lg:hidden">{isDatabase ? "Tabel" : "Sheet"}</span>
         {isMulti && (
           <span
             className={cn(

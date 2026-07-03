@@ -64,12 +64,12 @@ export function ProjectSelector({
 
   return (
     <>
-      <div ref={ref} className={cn("relative", className)}>
+      <div ref={ref} className={cn("relative min-w-0", className)}>
         <button
           type="button"
           onClick={() => setOpen(!open)}
           className={cn(
-            "flex max-w-[min(240px,50vw)] items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors",
+            "flex min-w-0 shrink items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors max-w-[150px] sm:max-w-[220px] lg:max-w-[240px]",
             open
               ? "border-indigo-300 bg-indigo-50"
               : "border-slate-200 bg-white hover:border-slate-300"

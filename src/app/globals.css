@@ -80,9 +80,25 @@ textarea:disabled,
   color: #0f172a;
 }
 
+/* Safe-area helpers (iOS notch / home indicator) */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.bottom-safe {
+  bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Minimum comfortable touch target for interactive controls on mobile */
+.touch-target {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 /* App shell */
 .page-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   background:
     radial-gradient(ellipse 80% 50% at 50% -20%, rgba(99, 102, 241, 0.08), transparent),
     var(--background);
@@ -202,6 +218,13 @@ textarea:disabled,
 
 .input-field::placeholder {
   color: var(--text-tertiary);
+}
+
+/* Prevent iOS Safari from auto-zooming when focusing inputs (< 16px triggers zoom) */
+@media (max-width: 640px) {
+  .input-field {
+    font-size: 16px;
+  }
 }
 
 .input-field:focus {

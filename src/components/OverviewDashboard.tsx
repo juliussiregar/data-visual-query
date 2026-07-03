@@ -313,7 +313,7 @@ export function OverviewDashboard({
             setDropTargetId(null);
           }}
           className={cn(
-            "absolute z-10 flex cursor-grab items-center rounded-lg border border-slate-200/80 bg-white/95 p-1.5 text-slate-500 shadow-sm backdrop-blur-sm active:cursor-grabbing sm:opacity-0 sm:group-hover:opacity-100",
+            "absolute z-10 hidden cursor-grab items-center rounded-lg border border-slate-200/80 bg-white/95 p-1.5 text-slate-500 shadow-sm backdrop-blur-sm active:cursor-grabbing lg:flex lg:opacity-0 lg:group-hover:opacity-100",
             isTableWidget
               ? "left-2 top-1/2 -translate-y-1/2"
               : "left-3 top-3"
@@ -327,7 +327,7 @@ export function OverviewDashboard({
           <button
             type="button"
             onClick={() => openEditWidget(widget.id)}
-            className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-white/95 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 shadow-sm backdrop-blur-sm transition-all hover:border-indigo-300 hover:text-indigo-700 sm:opacity-0 sm:group-hover:opacity-100"
+            className="absolute right-3 top-3 z-10 hidden items-center gap-1.5 rounded-lg border border-slate-200/80 bg-white/95 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 shadow-sm backdrop-blur-sm transition-all hover:border-indigo-300 hover:text-indigo-700 lg:flex lg:opacity-0 lg:group-hover:opacity-100"
             aria-label={`Edit ${widget.title ?? "widget"}`}
           >
             <Pencil className="h-3 w-3" />
@@ -397,12 +397,20 @@ export function OverviewDashboard({
 
   return (
     <div className="overview-root relative space-y-5">
-      <LayoutEditToolbar
-        widgetCount={visible.length}
-        linkCopied={linkCopied}
-        onOpenBuilder={() => openBuilder()}
-        onCopyLink={onCopyLink}
-      />
+      <div className="hidden lg:block">
+        <LayoutEditToolbar
+          widgetCount={visible.length}
+          linkCopied={linkCopied}
+          onOpenBuilder={() => openBuilder()}
+          onCopyLink={onCopyLink}
+        />
+      </div>
+
+      {visible.length > 0 && (
+        <p className="rounded-xl border border-slate-200/80 bg-white px-4 py-2.5 text-xs text-slate-500 lg:hidden">
+          Untuk mengelola dan mengedit widget, buka dashboard di tampilan desktop.
+        </p>
+      )}
 
       {visible.length === 0 ? (
         <OverviewEmptyRecommendations

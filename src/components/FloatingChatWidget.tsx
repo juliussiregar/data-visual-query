@@ -7,6 +7,7 @@ import type { TableRelation } from "@/lib/sql-query-types";
 import type { DerivedField } from "@/lib/derived-fields";
 import type { UserRole } from "@/lib/auth";
 import { ChatPanel } from "./ChatPanel";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { cn } from "@/lib/utils";
 import {
   type ChatPanelSize,
@@ -96,6 +97,10 @@ export function FloatingChatWidget({
 }: FloatingChatWidgetProps) {
   const [open, setOpen] = useState(false);
   const [chatSize, setChatSize] = useState<ChatPanelSize>(() => loadChatPanelSize());
+  const isMobile = useIsMobile();
+  // On mobile the chat is always fullscreen for a usable experience; the stored
+  // size preference only applies on desktop.
+  const effectiveSize: ChatPanelSize = isMobile ? "fullscreen" : chatSize;
 
   const handleCycleSize = () => {
     setChatSize((prev) => {
@@ -111,7 +116,7 @@ export function FloatingChatWidget({
         <div
           className={cn(
             "layer-chat fixed inset-0 cursor-pointer bg-black/40 backdrop-blur-[2px]",
-            chatSize === "fullscreen" ? "z-[115]" : "z-[105] sm:bg-black/25"
+            effectiveSize === "fullscreen" ? "z-[115]" : "z-[105] sm:bg-black/25"
           )}
           onClick={() => setOpen(false)}
           aria-hidden
@@ -119,8 +124,8 @@ export function FloatingChatWidget({
       )}
 
       <div
-        className={panelShellClass(chatSize, open)}
-        style={panelHeightStyle(chatSize, open)}
+        className={panelShellClass(effectiveSize, open)}
+        style={panelHeightStyle(effectiveSize, open)}
         role="dialog"
         aria-label="AI Chat"
         aria-hidden={!open}
@@ -145,7 +150,7 @@ export function FloatingChatWidget({
             onConfirmWidgetProposals={onConfirmWidgetProposals}
             onUndoWidgetLayout={onUndoWidgetLayout}
             onWidgetProposalReceived={onWidgetProposalReceived}
-            chatSize={chatSize}
+            chatSize={effectiveSize}
             onCycleChatSize={handleCycleSize}
             onClose={() => setOpen(false)}
           />
@@ -158,7 +163,7 @@ export function FloatingChatWidget({
         aria-label={open ? "Tutup chat AI" : "Buka chat AI"}
         aria-expanded={open}
         className={cn(
-          "layer-chat group fixed bottom-6 right-6 z-[110] flex h-[3.75rem] w-[3.75rem] items-center justify-center rounded-full transition-all duration-300 hover:scale-105 active:scale-95",
+          "layer-chat group fixed bottom-[4.75rem] right-4 z-[110] flex h-[3.75rem] w-[3.75rem] items-center justify-center rounded-full transition-all duration-300 hover:scale-105 active:scale-95 lg:bottom-6 lg:right-6",
           open
             ? "bg-white text-slate-700 shadow-xl ring-2 ring-slate-200 hover:bg-slate-50"
             : "bg-gradient-to-br from-indigo-500 via-violet-500 to-violet-600 text-white shadow-xl shadow-indigo-500/40 hover:shadow-indigo-500/60"

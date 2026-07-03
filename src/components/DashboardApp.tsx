@@ -15,6 +15,7 @@ import { computeDataAlerts } from "@/lib/alerts";
 import { findColumnKey, applyLayoutActions } from "@/lib/chat-actions";
 import { DataViewPanel } from "./DataViewPanel";
 import { ActiveFiltersBar } from "./ActiveFiltersBar";
+import { FilterSheet } from "./FilterSheet";
 import { useToast } from "./ToastProvider";
 import { FloatingChatWidget } from "./FloatingChatWidget";
 import { Sidebar } from "./Sidebar";
@@ -110,7 +111,7 @@ import { ProjectCreateWizard } from "./ProjectCreateWizard";
 import { ProjectSettingsDialogContent } from "./ProjectSettingsDialogContent";
 import { WelcomeView } from "./WelcomeView";
 import { ViewPageShell } from "./ViewPageShell";
-import { flatNavItemsForRole, MOBILE_PRIMARY_VIEWS, navItemsForRole } from "@/lib/nav-config";
+import { MobileBottomNav } from "./MobileBottomNav";
 import { cn } from "@/lib/utils";
 
 interface FunnelMetrics {
@@ -1283,6 +1284,9 @@ export function DashboardApp() {
     if (activeView === "sources") {
       return (
         <div className="space-y-4">
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 lg:hidden">
+            Untuk menambah atau mengubah koneksi sumber data, sebaiknya gunakan tampilan desktop.
+          </p>
           <DataSourcePanel
             onLoadToDashboard={loadFromDatabase}
             onLoadingChange={setLoading}
@@ -1379,18 +1383,23 @@ export function DashboardApp() {
             description="Filter visual atau query SQL-like — hasil langsung ke grafik"
           >
             <div className="space-y-6">
-              <QueryEditorPanel
-                data={scopedBase}
-                derivedFields={activeProject?.derivedFields ?? []}
-                activeTable={selectedDataTable}
-                dbDatasets={dbDatasets}
-                availableTables={activeDbTables}
-                tableRelations={activeProject?.tableRelations}
-                onSelectTable={setSelectedDataTable}
-                onAddToDashboard={(result, mode, chartType, sql) =>
-                  handleQueryDashboardWidget(result, mode, chartType, sql)
-                }
-              />
+              <p className="rounded-xl border border-slate-200/80 bg-white px-4 py-2.5 text-xs text-slate-500 lg:hidden">
+                Editor query SQL-like tersedia di tampilan desktop. Gunakan filter visual di bawah untuk eksplorasi cepat.
+              </p>
+              <div className="hidden lg:block">
+                <QueryEditorPanel
+                  data={scopedBase}
+                  derivedFields={activeProject?.derivedFields ?? []}
+                  activeTable={selectedDataTable}
+                  dbDatasets={dbDatasets}
+                  availableTables={activeDbTables}
+                  tableRelations={activeProject?.tableRelations}
+                  onSelectTable={setSelectedDataTable}
+                  onAddToDashboard={(result, mode, chartType, sql) =>
+                    handleQueryDashboardWidget(result, mode, chartType, sql)
+                  }
+                />
+              </div>
               <VisualQueryPanel
                 data={scopedBase}
                 query={visualQuery}
@@ -1443,6 +1452,76 @@ export function DashboardApp() {
     initRef.current = false;
     syncProjectToUrl(null);
   }, [auth, resetDashboardState]);
+
+  const renderSourceActions = (orientation: "row" | "col") => {
+    if (!sheetData) return null;
+    const sheetLink =
+      (!activeProject || projectSourceType(activeProject) === "sheet") &&
+      sheetData.sourceUrl.startsWith("http")
+        ? sheetData.sourceUrl.split(" | ")[0]?.trim() ?? sheetData.sourceUrl
+        : null;
+    return (
+      <div
+        className={cn(
+          orientation === "col"
+            ? "flex flex-col items-stretch gap-2"
+            : "hidden items-center gap-1.5 md:flex"
+        )}
+      >
+        <SheetManagerMenu
+          className={orientation === "col" ? "w-full" : undefined}
+          panelMode={orientation === "col" ? "bottom-sheet" : "auto"}
+          sheetUrls={sheetUrls.length ? sheetUrls : lastUrl ? [lastUrl] : []}
+          projectSheetUrls={activeProject?.sheetUrls ?? sheetUrls}
+          projectId={activeProject?.id ?? null}
+          sheetLabels={(sheetData as { sheetLabels?: Record<string, string> } | null)?.sheetLabels}
+          sourceKind={
+            activeProject && projectSourceType(activeProject) === "database"
+              ? "database"
+              : "sheet"
+          }
+          activeDbTables={activeDbTables}
+          selectedTable={selectedDataTable}
+          mergeMode={layout?.mergeMode ?? sheetUrls.length > 1}
+          joinMode={joinModeActive}
+          loading={loading}
+          onSwitchSheet={handleSwitchSheet}
+          onSelectTable={(table) => {
+            setSelectedDataTable(table);
+            setActiveView("data");
+            setMobileNav(false);
+          }}
+          onAddSheet={handleAddSheetToMerge}
+          onRemoveSheet={handleRemoveSheetFromMerge}
+          onToggleMerge={handleToggleMergeMode}
+          onReload={() => void handleRefreshData()}
+          onOpenSettings={handleOpenProjectSettings}
+        />
+        <button
+          onClick={() => {
+            void handleRefreshData();
+            if (orientation === "col") setMobileNav(false);
+          }}
+          disabled={loading}
+          className={cn("btn-ghost disabled:opacity-50", orientation === "col" && "justify-center")}
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+          <span className={orientation === "col" ? "" : "hidden lg:inline"}>Refresh</span>
+        </button>
+        {sheetLink && (
+          <a
+            href={sheetLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn("btn-ghost", orientation === "col" && "justify-center")}
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span className={orientation === "col" ? "" : "hidden lg:inline"}>Sheet</span>
+          </a>
+        )}
+      </div>
+    );
+  };
 
   if (auth.loading) {
     return (
@@ -1536,62 +1615,17 @@ export function DashboardApp() {
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
+              <span
+                aria-hidden
+                className="mr-0.5 h-6 w-px shrink-0 bg-slate-200 sm:mr-1"
+              />
               <UserMenu
                 user={auth.user}
                 onLogout={() => void handleLogout()}
                 onOpenSettings={handleOpenProjectSettings}
                 onResetWorkspace={() => void handleResetWorkspace()}
               />
-              {sheetData && (
-                <>
-                  <SheetManagerMenu
-                    sheetUrls={sheetUrls.length ? sheetUrls : lastUrl ? [lastUrl] : []}
-                    projectSheetUrls={activeProject?.sheetUrls ?? sheetUrls}
-                    projectId={activeProject?.id ?? null}
-                    sheetLabels={(sheetData as { sheetLabels?: Record<string, string> } | null)?.sheetLabels}
-                    sourceKind={
-                      activeProject && projectSourceType(activeProject) === "database"
-                        ? "database"
-                        : "sheet"
-                    }
-                    activeDbTables={activeDbTables}
-                    selectedTable={selectedDataTable}
-                    mergeMode={layout?.mergeMode ?? sheetUrls.length > 1}
-                    joinMode={joinModeActive}
-                    loading={loading}
-                    onSwitchSheet={handleSwitchSheet}
-                    onSelectTable={(table) => {
-                      setSelectedDataTable(table);
-                      setActiveView("data");
-                    }}
-                    onAddSheet={handleAddSheetToMerge}
-                    onRemoveSheet={handleRemoveSheetFromMerge}
-                    onToggleMerge={handleToggleMergeMode}
-                    onReload={() => void handleRefreshData()}
-                    onOpenSettings={handleOpenProjectSettings}
-                  />
-                  <button
-                    onClick={() => void handleRefreshData()}
-                    disabled={loading}
-                    className="btn-ghost disabled:opacity-50"
-                  >
-                    <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-                    <span className="hidden sm:inline">Refresh</span>
-                  </button>
-                  {(!activeProject || projectSourceType(activeProject) === "sheet") &&
-                    sheetData.sourceUrl.startsWith("http") && (
-                    <a
-                      href={sheetData.sourceUrl.split(" | ")[0]?.trim() ?? sheetData.sourceUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-ghost"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Sheet</span>
-                    </a>
-                  )}
-                </>
-              )}
+              {renderSourceActions("row")}
             </div>
           </div>
           {error && (
@@ -1609,7 +1643,7 @@ export function DashboardApp() {
       )}
 
       {showAppShell && (
-        <div className="flex min-h-[calc(100vh-4rem)]">
+        <div className="flex min-h-[calc(100dvh-4rem)]">
           <Sidebar
             active={activeView}
             onChange={setActiveView}
@@ -1637,43 +1671,19 @@ export function DashboardApp() {
                 rowCount={viewData?.rows.length ?? 0}
                 scopeLabel={null}
                 role={userRole}
+                footer={renderSourceActions("col")}
                 className="absolute left-0 top-0 h-full w-[260px]"
               />
             </div>
           )}
 
           <main className="flex-1 overflow-y-auto bg-slate-100/50">
-            <div className="mx-auto max-w-7xl space-y-5 p-4 sm:p-5 lg:p-6">
+            <div className="mx-auto max-w-7xl space-y-5 p-4 pb-20 sm:p-5 lg:p-6 lg:pb-6">
               {error && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
                   {error}
                 </div>
               )}
-
-              <div className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200/80 bg-white p-1 shadow-sm lg:hidden">
-                {flatNavItemsForRole(userRole)
-                  .filter((item) => MOBILE_PRIMARY_VIEWS.includes(item.id))
-                  .map((item) => {
-                  const locked = Boolean(item.requiresData && !inDataDashboard);
-                  return (
-                  <button
-                    key={item.id}
-                    onClick={() => setActiveView(locked ? "overview" : item.id)}
-                    className={cn(
-                      "flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-all",
-                      activeView === item.id
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : locked
-                          ? "text-slate-400"
-                          : "text-slate-500 hover:bg-slate-50 hover:text-slate-700"
-                    )}
-                  >
-                    <item.icon className="h-3.5 w-3.5" />
-                    {item.label}
-                  </button>
-                  );
-                })}
-              </div>
 
               {inDataDashboard && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -1711,6 +1721,19 @@ export function DashboardApp() {
                 />
               )}
 
+              {inDataDashboard &&
+                sheetData &&
+                viewData &&
+                ["overview", "charts", "data", "query"].includes(activeView) && (
+                  <FilterSheet
+                    columns={sheetData.columns}
+                    filters={filters}
+                    onChange={setFilters}
+                    rows={sheetData.rows}
+                    totalRows={sheetData.rows.length}
+                  />
+                )}
+
               {showFiltersBar && sheetData && viewData && (
                 <ActiveFiltersBar
                   filters={filters}
@@ -1726,6 +1749,13 @@ export function DashboardApp() {
               </div>
             </div>
           </main>
+
+          <MobileBottomNav
+            active={activeView}
+            onChange={setActiveView}
+            hasData={inDataDashboard}
+            role={userRole}
+          />
 
           {viewData && layout && !overviewBuilderOpen && (
             <FloatingChatWidget
