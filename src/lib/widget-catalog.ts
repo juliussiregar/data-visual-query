@@ -2,6 +2,12 @@ import type { ChartType, WidgetConfig, WidgetType, WidgetVisualShape } from "./t
 import type { SheetData } from "./types";
 import { EMPTY_WIDGET_DATA_QUERY, defaultTableDisplayColumns } from "./widget-data";
 import { defaultLayoutWidth } from "./widget-layout";
+import { defaultGridSize } from "./overview-grid";
+import {
+  defaultComparisonConfig,
+  defaultGaugeConfig,
+  defaultThresholdConfig,
+} from "./widget-advanced";
 
 export interface WidgetShapeDef {
   id: WidgetVisualShape;
@@ -73,6 +79,30 @@ export const WIDGET_SHAPES: WidgetShapeDef[] = [
     needsGroupBy: false,
     needsAggregation: false,
   },
+  {
+    id: "gauge",
+    label: "Gauge",
+    description: "Single metric on a gauge (min/max, target %, zones)",
+    widgetType: "chart",
+    needsGroupBy: false,
+    needsAggregation: true,
+  },
+  {
+    id: "comparison",
+    label: "Comparison Chart",
+    description: "Compare multiple metrics side by side or over time",
+    widgetType: "chart",
+    needsGroupBy: true,
+    needsAggregation: true,
+  },
+  {
+    id: "threshold",
+    label: "Threshold Alert",
+    description: "Monitor a metric against configurable rules",
+    widgetType: "chart",
+    needsGroupBy: false,
+    needsAggregation: true,
+  },
 ];
 
 export const WIDGET_SHAPE_GROUPS: {
@@ -95,6 +125,11 @@ export const WIDGET_SHAPE_GROUPS: {
     description: "Rows you can scan",
     ids: ["ranking", "table"],
   },
+  {
+    label: "Advanced",
+    description: "Gauge, comparison & threshold",
+    ids: ["gauge", "comparison", "threshold"],
+  },
 ];
 
 export function getShapeDef(id: WidgetVisualShape): WidgetShapeDef | undefined {
@@ -113,15 +148,22 @@ export function createWidgetFromShape(
   const groupBy = categoryCol?.key;
   const measure = numericCol?.key;
   const defaultColumns = defaultTableDisplayColumns(data.columns);
+  const layoutWidth = defaultLayoutWidth(shapeId);
+  const gridDefaults = defaultGridSize({
+    visualShape: shapeId,
+    layoutWidth,
+  } as WidgetConfig);
 
-  return {
+  const base: WidgetConfig = {
     id: `w-${crypto.randomUUID()}`,
     type: shape.widgetType,
     visualShape: shapeId,
     visible: true,
     order: maxOrder + 1,
-    layoutWidth: defaultLayoutWidth(shapeId),
-    span: shapeId === "stat" ? 1 : shapeId === "bar" || shapeId === "line" || shapeId === "table" ? 2 : 1,
+    layoutWidth,
+    gridColSpan: gridDefaults.colSpan,
+    gridRowSpan: gridDefaults.rowSpan,
+    span: shapeId === "stat" ? 1 : shapeId === "bar" || shapeId === "line" || shapeId === "table" || shapeId === "comparison" ? 2 : 1,
     chartType: shape.chartType,
     categoryKey: groupBy,
     valueKey: measure,
@@ -143,4 +185,37 @@ export function createWidgetFromShape(
             : null,
     },
   };
+
+  if (shapeId === "gauge") {
+    return { ...base, gaugeConfig: defaultGaugeConfig(data), aggregation: "sum" };
+  }
+  if (shapeId === "comparison") {
+    const comp = defaultComparisonConfig(data);
+    return {
+      ...base,
+      layoutWidth: "full",
+      comparisonConfig: comp,
+      categoryKey: comp.categoryKey,
+      dataQuery: {
+        ...base.dataQuery!,
+        groupByKey: comp.categoryKey,
+        aggregation: "sum",
+      },
+    };
+  }
+  if (shapeId === "threshold") {
+    const thr = defaultThresholdConfig(data);
+    return {
+      ...base,
+      thresholdConfig: thr,
+      valueKey: thr.measureKey,
+      dataQuery: {
+        ...base.dataQuery!,
+        measureKey: thr.measureKey,
+        aggregation: "sum",
+      },
+    };
+  }
+
+  return base;
 }

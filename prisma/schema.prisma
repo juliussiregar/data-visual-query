@@ -13,6 +13,18 @@ enum UserRole {
   admin
 }
 
+enum ProjectMemberRole {
+  owner
+  co_owner
+  editor
+  viewer
+}
+
+enum SyncConflictStatus {
+  open
+  resolved
+}
+
 // ── Auth & per-user data ────────────────────────────────────────────────────
 
 model User {
@@ -29,6 +41,7 @@ model User {
   layouts          UserLayout[]
   projects         Project[]
   auditEvents      AuditEvent[]
+  projectMembers   ProjectMember[]
 
   @@map("users")
 }
@@ -112,15 +125,89 @@ model Project {
   tableRelations       Json     @default("[]") @map("table_relations")
   derivedFields        Json     @default("[]") @map("derived_fields")
   layoutJson           Json?    @map("layout_json")
+  remakeMigratedAt     DateTime? @map("remake_migrated_at")
   lastOpenedAt         DateTime @default(now()) @map("last_opened_at")
   createdAt            DateTime @default(now()) @map("created_at")
   updatedAt            DateTime @updatedAt @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  members      ProjectMember[]
+  masterTable  MasterTable?
+  overviews    Overview[]
 
   @@index([userId])
   @@index([userId, lastOpenedAt])
   @@map("projects")
+}
+
+model ProjectMember {
+  id        String            @id @default(uuid()) @db.Uuid
+  projectId String            @map("project_id") @db.Uuid
+  userId    String            @map("user_id") @db.Uuid
+  role      ProjectMemberRole @default(viewer)
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+  @@index([projectId])
+  @@map("project_members")
+}
+
+model MasterTable {
+  id                 String   @id @default(uuid()) @db.Uuid
+  projectId          String   @unique @map("project_id") @db.Uuid
+  columnsJson        Json     @default("[]") @map("columns_json")
+  rowsJson           Json     @default("[]") @map("rows_json")
+  sourceBindingsJson Json     @default("[]") @map("source_bindings_json")
+  recipeJson         Json?    @map("recipe_json")
+  syncMetaJson       Json?    @map("sync_meta_json")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  project   Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  conflicts SyncConflict[]
+
+  @@map("master_tables")
+}
+
+model Overview {
+  id          String   @id @default(uuid()) @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  name        String
+  sortOrder   Int      @default(0) @map("sort_order")
+  layoutJson  Json?    @map("layout_json")
+  filtersJson Json     @default("{}") @map("filters_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([projectId, sortOrder])
+  @@map("overviews")
+}
+
+model SyncConflict {
+  id            String             @id @default(uuid()) @db.Uuid
+  masterTableId String             @map("master_table_id") @db.Uuid
+  rowKey        String             @map("row_key")
+  columnKey     String             @map("column_key")
+  sourceValue   String?            @map("source_value")
+  manualValue   String?            @map("manual_value")
+  status        SyncConflictStatus @default(open)
+  resolvedValue String?            @map("resolved_value")
+  resolvedAt    DateTime?          @map("resolved_at")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+
+  masterTable MasterTable @relation(fields: [masterTableId], references: [id], onDelete: Cascade)
+
+  @@index([masterTableId, status])
+  @@map("sync_conflicts")
 }
 
 model AuditEvent {

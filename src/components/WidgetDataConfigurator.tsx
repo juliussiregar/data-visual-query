@@ -42,6 +42,7 @@ import type { TableRelation } from "@/lib/sql-query-types";
 import { cn } from "@/lib/utils";
 import { getWidgetLayoutWidth, isForcedFullWidth, layoutWidthLabel } from "@/lib/widget-layout";
 import { DerivedColumnQuickAdd, type DerivedColumnQuickAddHandle } from "./DerivedColumnQuickAdd";
+import { WidgetAdvancedConfigurator } from "./WidgetAdvancedConfigurator";
 
 export interface WidgetDataConfiguratorHandle {
   commitPendingDerivedField: () => Promise<{ widgetPatch?: Partial<WidgetConfig>; error?: string }>;
@@ -257,6 +258,12 @@ export const WidgetDataConfigurator = forwardRef<
           className="input-field text-sm"
         />
       </label>
+
+      {(widget.visualShape === "gauge" ||
+        widget.visualShape === "comparison" ||
+        widget.visualShape === "threshold") && (
+        <WidgetAdvancedConfigurator data={data} widget={widget} onChange={onChange} />
+      )}
 
       {onDerivedFieldsChange && (
         <Section

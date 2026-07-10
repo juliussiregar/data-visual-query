@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useCallback, useState } from "react";
 import type { DashboardLayout, SheetData, WidgetConfig, WidgetVisualShape, ChartType } from "@/lib/types";
-import { getVisibleWidgets, updateWidget, dragReorderWidget } from "@/lib/layout";
-import { buildOverviewRows, overviewStatRowColumns } from "@/lib/overview-layout";
+import { getVisibleWidgets, updateWidget } from "@/lib/layout";
 import { resolveChartForWidget } from "@/lib/chart-builder";
 import type { TableRelation } from "@/lib/sql-query-types";
 import type { DerivedField } from "@/lib/derived-fields";
@@ -27,10 +26,27 @@ import { DataTable } from "./DataTable";
 import { TableWidgetPanel } from "./TableWidgetPanel";
 import { resolveTablePanelHeight, tablePanelNeedsScroll } from "@/lib/table-panel";
 import { cn } from "@/lib/utils";
-import { Pencil, Download, GripVertical } from "lucide-react";
+import { Pencil, Download, ChevronLeft } from "lucide-react";
 import { buildLayoutFromTemplate } from "@/lib/dashboard-templates";
 import { buildCsvFromRows, downloadCsv } from "@/lib/report-schedule";
 import { useToast } from "./ToastProvider";
+import { WidgetGauge } from "./WidgetGauge";
+import { WidgetComparison } from "./WidgetComparison";
+import { WidgetThreshold } from "./WidgetThreshold";
+import {
+  buildGaugeFromWidget,
+  buildComparisonChartFromWidget,
+  buildComparisonPeriodTable,
+  evaluateThresholdFromWidget,
+} from "@/lib/widget-advanced";
+import {
+  normalizeGridDensity,
+  overviewRootSpacing,
+  type GridDensity,
+} from "@/lib/grid-density";
+import { widgetGridPatch } from "@/lib/overview-grid";
+import { OverviewWidgetCanvas } from "./OverviewWidgetCanvas";
+import { OverviewLayoutEditCoach } from "./OverviewLayoutEditCoach";
 
 interface OverviewDashboardProps {
   data: SheetData;
@@ -52,6 +68,9 @@ interface OverviewDashboardProps {
   onToggleMerge: (enabled: boolean) => void;
   onReloadMerged: () => void;
   onDerivedFieldsChange?: (fields: DerivedField[]) => void | Promise<void>;
+  onBackToGallery?: () => void;
+  overviewName?: string;
+  canEditLayout?: boolean;
 }
 
 export function OverviewDashboard({
@@ -74,12 +93,15 @@ export function OverviewDashboard({
   onToggleMerge,
   onReloadMerged,
   onDerivedFieldsChange,
+  onBackToGallery,
+  overviewName,
+  canEditLayout = true,
 }: OverviewDashboardProps) {
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [layoutEditMode, setLayoutEditMode] = useState(false);
+  const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   const [builderInitialShape, setBuilderInitialShape] = useState<WidgetVisualShape | undefined>();
   const [editWidgetId, setEditWidgetId] = useState<string | undefined>();
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const visible = getVisibleWidgets(layout);
   const { toast } = useToast();
 
@@ -151,7 +173,19 @@ export function OverviewDashboard({
   );
 
   const widgetUsesInlineEdit = (shape?: WidgetVisualShape) =>
-    shape === "table" || shape === "bar" || shape === "line" || shape === "donut";
+    shape === "table" ||
+    shape === "bar" ||
+    shape === "line" ||
+    shape === "donut" ||
+    shape === "comparison";
+
+  const gridDensity = normalizeGridDensity(layout.gridDensity);
+
+  const handleGridDensityChange = (density: GridDensity) => {
+    const next = { ...layout, gridDensity: density };
+    onSaveLayout(next);
+    onSaveNow(next);
+  };
 
   const renderWidgetContent = (
     widget: WidgetConfig,
@@ -185,17 +219,20 @@ export function OverviewDashboard({
         const chart = resolveChartForWidget(dataForWidget(widget), widget);
         if (!chart) return null;
         return (
-          <ChartCard
-            chart={chart}
-            controlledType={widget.chartType ?? chart.type}
-            showTypePicker
-            pickerStyle="select"
-            headerActions={renderWidgetEditButton(widget)}
+          <div className="flex h-full min-h-0 flex-col">
+            <ChartCard
+              chart={chart}
+              controlledType={widget.chartType ?? chart.type}
+              showTypePicker
+              pickerStyle="select"
+              className="flex h-full min-h-0 flex-col border-0 bg-transparent p-0 shadow-none"
+              headerActions={renderWidgetEditButton(widget)}
             onTypeChange={(chartType: ChartType) => {
               handleUpdateWidget(widget.id, { chartType });
               toast("Chart type saved");
             }}
           />
+          </div>
         );
       }
       case "table": {
@@ -252,78 +289,85 @@ export function OverviewDashboard({
           </TableWidgetPanel>
         );
       }
+      case "gauge": {
+        const gauge = buildGaugeFromWidget(dataForWidget(widget), widget);
+        if (!gauge) return null;
+        return <WidgetGauge gauge={gauge} />;
+      }
+      case "comparison": {
+        const mode = widget.comparisonConfig?.mode ?? "side_by_side";
+        if (mode === "period_table") {
+          const periodTable = buildComparisonPeriodTable(dataForWidget(widget), widget);
+          if (!periodTable?.deltas.length) return null;
+          return (
+            <WidgetComparison
+              mode="period_table"
+              periodTable={periodTable}
+              headerActions={renderWidgetEditButton(widget)}
+            />
+          );
+        }
+        const chart = buildComparisonChartFromWidget(dataForWidget(widget), widget);
+        if (!chart) return null;
+        return (
+          <WidgetComparison
+            mode={mode}
+            chart={chart}
+            headerActions={renderWidgetEditButton(widget)}
+            onTypeChange={(t) => {
+              handleUpdateWidget(widget.id, {
+                comparisonConfig: {
+                  mode: t === "line" ? "multi_line" : "side_by_side",
+                  measureKeys: widget.comparisonConfig?.measureKeys ?? [],
+                  categoryKey: widget.comparisonConfig?.categoryKey,
+                  periodKey: widget.comparisonConfig?.periodKey,
+                },
+              });
+              toast("Mode komparasi disimpan");
+            }}
+          />
+        );
+      }
+      case "threshold": {
+        const threshold = evaluateThresholdFromWidget(dataForWidget(widget), widget);
+        if (!threshold) return null;
+        return <WidgetThreshold threshold={threshold} />;
+      }
       default:
         return null;
     }
   };
 
-  const handleDropOnWidget = (targetId: string) => {
-    if (!draggingId || draggingId === targetId) return;
-    const next = dragReorderWidget(layout, draggingId, targetId);
-    onSaveLayout(next);
-    onSaveNow(next);
-    setDraggingId(null);
-    setDropTargetId(null);
-  };
+  const handleCanvasCommit = useCallback(
+    (payload: {
+      widgetId: string;
+      rect: import("@/lib/overview-grid").WidgetGridRect;
+      kind: "move" | "resize";
+    }) => {
+      const next = updateWidget(layout, payload.widgetId, widgetGridPatch(payload.rect));
+      onSaveLayout(next);
+      // Defer persist slightly so rapid adjustments feel smooth
+      window.setTimeout(() => onSaveNow(next), 120);
+    },
+    [layout, onSaveLayout, onSaveNow]
+  );
 
   const renderWidget = (
     widget: WidgetConfig,
-    animIndex = 0,
-    opts?: { compactStat?: boolean }
+    ctx: { compactStat?: boolean; selected?: boolean; editMode?: boolean }
   ) => {
-    const content = renderWidgetContent(widget, opts);
+    const content = renderWidgetContent(widget, { compactStat: ctx.compactStat });
     if (!content) return null;
-    const isDragging = draggingId === widget.id;
-    const isDropTarget = dropTargetId === widget.id && draggingId !== widget.id;
-    const isTableWidget = widget.visualShape === "table";
     const usesInlineEdit = widgetUsesInlineEdit(widget.visualShape);
 
     return (
       <div
-        key={widget.id}
-        id={`widget-${widget.id}`}
-        onDragOver={(e) => {
-          if (!draggingId || draggingId === widget.id) return;
-          e.preventDefault();
-          setDropTargetId(widget.id);
-        }}
-        onDragLeave={() => {
-          if (dropTargetId === widget.id) setDropTargetId(null);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          handleDropOnWidget(widget.id);
-        }}
         className={cn(
-          "group relative animate-fade-in-up rounded-2xl transition-shadow",
-          `stagger-${Math.min(animIndex + 1, 6)}`,
-          isDragging && "opacity-45",
-          isDropTarget && "ring-2 ring-indigo-400 ring-offset-2"
+          "group relative flex h-full min-h-0 flex-col",
+          !layoutEditMode && "animate-fade-in-up"
         )}
       >
-        <div
-          draggable
-          onDragStart={(e) => {
-            setDraggingId(widget.id);
-            e.dataTransfer.effectAllowed = "move";
-            e.dataTransfer.setData("text/plain", widget.id);
-          }}
-          onDragEnd={() => {
-            setDraggingId(null);
-            setDropTargetId(null);
-          }}
-          className={cn(
-            "absolute z-10 flex cursor-grab items-center rounded-lg border border-slate-200/80 bg-white/95 p-1.5 text-slate-500 shadow-sm backdrop-blur-sm active:cursor-grabbing sm:opacity-0 sm:group-hover:opacity-100",
-            isTableWidget
-              ? "left-2 top-1/2 -translate-y-1/2"
-              : "left-3 top-3"
-          )}
-          aria-label={`Drag ${widget.title ?? "widget"}`}
-          title="Drag to reorder"
-        >
-          <GripVertical className="h-3.5 w-3.5" />
-        </div>
-        {!usesInlineEdit && (
+        {!usesInlineEdit && !layoutEditMode && (
           <button
             type="button"
             onClick={() => openEditWidget(widget.id)}
@@ -334,72 +378,45 @@ export function OverviewDashboard({
             Edit
           </button>
         )}
-        {content}
+        <div className="min-h-0 flex-1 overflow-hidden">{content}</div>
       </div>
     );
   };
 
-  const renderOverviewGrid = () => {
-    const rows = buildOverviewRows(layout.widgets);
-    let anim = 0;
-
-    return rows.map((row, rowIndex) => {
-      if (row.kind === "full") {
-        const w = row.widgets[0];
-        const node = renderWidget(w, anim++);
-        if (!node) return null;
-        return (
-          <div key={`row-${rowIndex}-${w.id}`} className="min-w-0">
-            {node}
-          </div>
-        );
-      }
-
-      if (row.kind === "hero-pair") {
-        const [w, next] = row.widgets;
-        return (
-          <div key={`row-${rowIndex}-hero`} className="min-w-0">
-            <div className="grid gap-4 lg:grid-cols-5">
-              <div className="min-w-0 lg:col-span-3">{renderWidget(w, anim++)}</div>
-              <div className="min-w-0 lg:col-span-2">{renderWidget(next, anim++)}</div>
-            </div>
-          </div>
-        );
-      }
-
-      const count = row.widgets.length;
-      const gridClass = cn(
-        "grid gap-3",
-        row.statRow
-          ? overviewStatRowColumns(count)
-          : count === 1
-            ? "grid-cols-1"
-            : "grid-cols-1 sm:grid-cols-2"
-      );
-
-      return (
-        <div key={`row-${rowIndex}-grid`} className={gridClass}>
-          {row.widgets.map((w) => {
-            const node = renderWidget(w, anim++, {
-              compactStat: row.statRow && count > 1,
-            });
-            if (!node) return null;
-            return (
-              <div key={w.id} className="min-w-0">
-                {node}
-              </div>
-            );
-          })}
-        </div>
-      );
-    });
-  };
+  useEffect(() => {
+    if (!layoutEditMode) setSelectedWidgetId(null);
+  }, [layoutEditMode]);
 
   return (
-    <div className="overview-root relative space-y-5">
+    <div className={cn("overview-root relative", overviewRootSpacing(gridDensity))}>
+      {onBackToGallery && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onBackToGallery}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm transition-colors hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            Semua overview
+          </button>
+          {overviewName && (
+            <span className="text-sm font-semibold text-slate-800">{overviewName}</span>
+          )}
+        </div>
+      )}
+
       <LayoutEditToolbar
         widgetCount={visible.length}
         linkCopied={linkCopied}
+        gridDensity={gridDensity}
+        layoutEditMode={layoutEditMode}
+        canEditLayout={canEditLayout}
+        selectedWidgetId={selectedWidgetId}
+        onGridDensityChange={handleGridDensityChange}
+        onLayoutEditModeChange={(active) => {
+          setLayoutEditMode(active);
+          if (!active) setSelectedWidgetId(null);
+        }}
         onOpenBuilder={() => openBuilder()}
         onCopyLink={onCopyLink}
       />
@@ -411,7 +428,26 @@ export function OverviewDashboard({
           onApplyTemplate={applyTemplate}
         />
       ) : (
-        <div className="space-y-3">{renderOverviewGrid()}</div>
+        <>
+          <OverviewLayoutEditCoach active={layoutEditMode && canEditLayout} />
+          <OverviewWidgetCanvas
+            widgets={layout.widgets}
+            density={gridDensity}
+            editMode={layoutEditMode}
+            canEdit={canEditLayout}
+            selectedId={selectedWidgetId}
+            onSelect={setSelectedWidgetId}
+            onCommit={handleCanvasCommit}
+            onEditWidget={openEditWidget}
+            renderWidget={(widget, ctx) =>
+              renderWidget(widget, {
+                compactStat: ctx.compactStat,
+                selected: ctx.selected,
+                editMode: ctx.editMode,
+              })
+            }
+          />
+        </>
       )}
 
       <DashboardBuilderModal

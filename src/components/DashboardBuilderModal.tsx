@@ -125,38 +125,44 @@ function BuilderDialog({
   const defaultSourceTable = activeDbTables[0];
   const isDatabase =
     activeDbTables.length > 0 || detectSourcesKind(sheetUrls) === "database";
+  const initializedRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
-      setDraft(structuredClone(layout));
-      setWizardMode(null);
-      setWizardStep(1);
-      setEditingWidget(null);
-      setValidationError(null);
+    if (!open) {
+      initializedRef.current = false;
+      return;
+    }
+    if (initializedRef.current) return;
+    initializedRef.current = true;
 
-      if (initialEditWidgetId) {
-        const target = layout.widgets.find(
-          (w) => w.id === initialEditWidgetId && w.visualShape
-        );
-        if (target) {
-          setEditingWidget(structuredClone(target));
-          setWizardMode("edit");
-          setWizardStep(2);
-          return;
-        }
-      }
+    setDraft(structuredClone(layout));
+    setWizardMode(null);
+    setWizardStep(1);
+    setEditingWidget(null);
+    setValidationError(null);
 
-      if (initialShape) {
-        const maxOrder = Math.max(0, ...layout.widgets.map((w) => w.order));
-        const widgetData = baseSheetForTable(defaultSourceTable);
-        setEditingWidget(
-          createWidgetFromShape(initialShape, widgetData, maxOrder, defaultSourceTable)
-        );
-        setWizardMode("add");
+    if (initialEditWidgetId) {
+      const target = layout.widgets.find(
+        (w) => w.id === initialEditWidgetId && w.visualShape
+      );
+      if (target) {
+        setEditingWidget(structuredClone(target));
+        setWizardMode("edit");
         setWizardStep(2);
+        return;
       }
     }
-  }, [open, layout, data, dbDatasets, defaultSourceTable, initialShape, initialEditWidgetId]);
+
+    if (initialShape) {
+      const maxOrder = Math.max(0, ...layout.widgets.map((w) => w.order));
+      const widgetData = baseSheetForTable(defaultSourceTable);
+      setEditingWidget(
+        createWidgetFromShape(initialShape, widgetData, maxOrder, defaultSourceTable)
+      );
+      setWizardMode("add");
+      setWizardStep(2);
+    }
+  }, [open, layout, initialEditWidgetId, initialShape, defaultSourceTable]);
 
   useEffect(() => {
     if (!open) return;

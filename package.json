@@ -30,7 +30,15 @@
     "mysql:reader-role": "node scripts/setup-mysql-analytics-reader.mjs",
     "mysql:setup": "docker compose up -d mysql-analytics-db && node scripts/seed-mysql-analytics.mjs && node scripts/setup-mysql-analytics-reader.mjs",
     "verify:join": "tsx scripts/verify-join-app.ts",
-    "verify:features": "tsx scripts/verify-new-features.ts"
+    "verify:features": "tsx scripts/verify-new-features.ts",
+    "verify:remake-phase0": "tsx scripts/verify-remake-phase0.ts",
+    "verify:remake-eval": "tsx scripts/verify-remake-eval.ts",
+    "verify:remake-phase1": "tsx scripts/verify-remake-phase1.ts",
+    "verify:remake-phase1b": "tsx scripts/verify-remake-phase1b.ts",
+    "verify:remake-phase1c": "tsx scripts/verify-remake-phase1c.ts",
+    "verify:remake-phase2": "tsx scripts/verify-remake-phase2.ts",
+    "verify:remake-phase3": "tsx scripts/verify-remake-phase3.ts",
+    "verify:remake-all": "tsx scripts/verify-remake-all.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

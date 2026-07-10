@@ -3,10 +3,12 @@ import type { SheetData } from "./types";
 
 const JOIN_SOURCE = "_join_source";
 
+export type JoinType = "inner" | "left" | "right" | "full";
+
 export interface JoinConfig {
   leftKey: string;
   rightKey: string;
-  joinType?: "inner" | "left";
+  joinType?: JoinType;
 }
 
 const JOIN_KEY_CANDIDATES = [
@@ -15,6 +17,31 @@ const JOIN_KEY_CANDIDATES = [
   ["ID", "ID_Referensi"],
   ["id", "id_referensi"],
 ];
+
+export function suggestJoinColumnPairs(
+  left: SheetData,
+  right: SheetData
+): Array<{ leftKey: string; rightKey: string; label: string }> {
+  const pairs: Array<{ leftKey: string; rightKey: string; label: string }> = [];
+  const seen = new Set<string>();
+
+  const add = (leftKey: string, rightKey: string) => {
+    const id = `${leftKey}::${rightKey}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    pairs.push({ leftKey, rightKey, label: `${leftKey} = ${rightKey}` });
+  };
+
+  const suggested = suggestJoinConfig(left, right);
+  if (suggested) add(suggested.leftKey, suggested.rightKey);
+
+  const rightKeys = new Set(right.columns.map((c) => c.key));
+  for (const col of left.columns) {
+    if (rightKeys.has(col.key)) add(col.key, col.key);
+  }
+
+  return pairs;
+}
 
 export function suggestJoinConfig(left: SheetData, right: SheetData): JoinConfig | null {
   for (const [lk, rk] of JOIN_KEY_CANDIDATES) {
@@ -55,22 +82,37 @@ export function joinSheetDataSets(
   const mergedRows: Record<string, string>[] = [];
   const matchedRightKeys = new Set<string>();
 
+  const includeLeftOnly = joinType === "left" || joinType === "full";
+  const includeRightOnly = joinType === "right" || joinType === "full";
+  const requireMatch = joinType === "inner" || joinType === "right";
+
   for (const leftRow of left.rows) {
     const key = (leftRow[leftKey] ?? "").trim();
     const matches = key ? rightIndex.get(key) : undefined;
 
     if (matches && matches.length > 0) {
       for (const rightRow of matches) {
-        matchedRightKeys.add(key);
+        if (key) matchedRightKeys.add(key);
         mergedRows.push(mergeRows(leftRow, rightRow, allKeys, "joined"));
       }
-    } else if (joinType === "left") {
-      mergedRows.push(mergeRows(leftRow, {}, allKeys, "portofolio_only"));
+    } else if (!requireMatch && includeLeftOnly) {
+      mergedRows.push(mergeRows(leftRow, {}, allKeys, "left_only"));
     }
   }
 
-  if (joinType === "inner") {
-    // rows already filtered
+  if (includeRightOnly) {
+    for (const [key, rightRowsList] of rightIndex) {
+      if (matchedRightKeys.has(key)) continue;
+      for (const rightRow of rightRowsList) {
+        mergedRows.push(mergeRows({}, rightRow, allKeys, "right_only"));
+      }
+    }
+    // Baris kanan dengan kunci join kosong — hanya untuk right/full
+    for (const rightRow of right.rows) {
+      const key = (rightRow[rightKey] ?? "").trim();
+      if (key) continue;
+      mergedRows.push(mergeRows({}, rightRow, allKeys, "right_only"));
+    }
   }
 
   const sourceUrls = `${left.sourceUrl} ⨝ ${right.sourceUrl}`;
@@ -105,7 +147,7 @@ function mergeRows(
     const rv = right[key];
     if (lv && rv && lv !== rv && !key.startsWith("_")) {
       row[key] = lv;
-      row[`${key}_pengajuan`] = rv;
+      row[`${key}__right`] = rv;
     } else {
       row[key] = lv ?? rv ?? "";
     }

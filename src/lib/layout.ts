@@ -21,6 +21,7 @@ export function createDefaultLayout(sheetUrls: string[]): DashboardLayout {
     sheetUrls,
     mergeMode: sheetUrls.length > 1,
     widgets: [],
+    gridDensity: "normal",
     updatedAt: new Date().toISOString(),
   };
 }

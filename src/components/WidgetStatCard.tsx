@@ -11,7 +11,7 @@ interface WidgetStatCardProps {
 export function WidgetStatCard({ label, value, compact = false }: WidgetStatCardProps) {
   if (compact) {
     return (
-      <div className="surface-card px-5 py-4">
+      <div className="flex h-full flex-col justify-center px-1 py-2">
         <div className="flex items-start justify-between gap-3">
           <p className="min-w-0 truncate text-xs font-medium text-slate-600">{label}</p>
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50">
@@ -26,7 +26,7 @@ export function WidgetStatCard({ label, value, compact = false }: WidgetStatCard
   }
 
   return (
-    <div className="surface-card flex flex-col items-center justify-center px-6 py-10 text-center">
+    <div className="flex h-full flex-col items-center justify-center px-2 py-4 text-center">
       <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50">
         <Hash className="h-6 w-6 text-indigo-500" />
       </div>

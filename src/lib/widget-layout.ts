@@ -2,7 +2,7 @@ import type { WidgetConfig, WidgetVisualShape } from "./types";
 
 export type WidgetLayoutWidth = "full" | "half";
 
-const FORCED_FULL_SHAPES: WidgetVisualShape[] = ["table", "ranking"];
+const FORCED_FULL_SHAPES: WidgetVisualShape[] = ["table", "ranking", "comparison"];
 
 export function defaultLayoutWidth(shape?: WidgetVisualShape): WidgetLayoutWidth {
   if (!shape) return "full";
