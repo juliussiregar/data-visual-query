@@ -2,10 +2,8 @@ import type { ViewId } from "./types";
 import type { UserRole } from "./auth";
 import type { LucideIcon } from "lucide-react";
 import {
-  LayoutDashboard,
-  BarChart3,
   Table2,
-  Search,
+  BarChart3,
   Database,
   ClipboardList,
 } from "lucide-react";
@@ -25,38 +23,23 @@ export interface NavSection {
   items: NavItem[];
 }
 
+/** Primary navigation — remake structure */
 export const NAV_SECTIONS: NavSection[] = [
   {
-    id: "analyze",
-    label: "Analyze",
+    id: "dashboard",
+    label: "Dashboard",
     items: [
       {
-        id: "overview",
-        label: "Overview",
-        icon: LayoutDashboard,
-        desc: "Dashboard & widgets",
-        requiresData: true,
-      },
-      {
-        id: "charts",
-        label: "Charts",
-        icon: BarChart3,
-        desc: "All visualizations",
-        requiresData: true,
-      },
-      {
-        id: "data",
-        label: "Data",
+        id: "master_data",
+        label: "Master Data",
         icon: Table2,
-        desc: "Table & columns",
-        requiresData: true,
+        desc: "Tabel master & join",
       },
       {
-        id: "query",
-        label: "Explore",
-        icon: Search,
-        desc: "Visual filters",
-        requiresData: true,
+        id: "example_charts",
+        label: "Example Chart",
+        icon: BarChart3,
+        desc: "Galeri preset chart",
       },
     ],
   },
@@ -68,21 +51,63 @@ export const NAV_SECTIONS: NavSection[] = [
         id: "sources",
         label: "Sources",
         icon: Database,
-        desc: "PostgreSQL connections",
+        desc: "Koneksi & sumber data",
       },
       {
         id: "audit",
         label: "Audit Log",
         icon: ClipboardList,
-        desc: "Activity history",
+        desc: "Riwayat aktivitas",
         adminOnly: true,
       },
     ],
   },
 ];
 
+/** Legacy views — hidden from nav, URL compatibility only */
+export const LEGACY_NAV_ITEMS: NavItem[] = [
+  {
+    id: "overview",
+    label: "Overview",
+    icon: Table2,
+    desc: "Legacy",
+    requiresData: true,
+  },
+  {
+    id: "dashboard",
+    label: "Dashboard",
+    icon: Table2,
+    desc: "Legacy",
+    requiresData: true,
+  },
+  {
+    id: "charts",
+    label: "Charts",
+    icon: BarChart3,
+    desc: "Legacy",
+    requiresData: true,
+  },
+  {
+    id: "data",
+    label: "Data",
+    icon: Table2,
+    desc: "Legacy",
+    requiresData: true,
+  },
+  {
+    id: "query",
+    label: "Explore",
+    icon: BarChart3,
+    desc: "Legacy",
+    requiresData: true,
+  },
+];
+
 export const DATA_VIEW_IDS = new Set<ViewId>(
-  NAV_SECTIONS[0].items.filter((i) => i.requiresData).map((i) => i.id)
+  NAV_SECTIONS.flatMap((s) => s.items)
+    .concat(LEGACY_NAV_ITEMS)
+    .filter((i) => i.requiresData)
+    .map((i) => i.id)
 );
 
 export function navItemsForRole(_role?: UserRole): NavSection[] {
@@ -93,5 +118,10 @@ export function flatNavItemsForRole(role?: UserRole): NavItem[] {
   return navItemsForRole(role).flatMap((s) => s.items);
 }
 
-/** Primary tabs shown on mobile; rest go under overflow via sidebar */
-export const MOBILE_PRIMARY_VIEWS: ViewId[] = ["overview", "charts", "data", "query"];
+export const MOBILE_PRIMARY_VIEWS: ViewId[] = ["master_data", "example_charts"];
+
+/** Map legacy view IDs to remake primary views */
+export function normalizeViewId(view: ViewId): ViewId {
+  if (view === "overview") return "dashboard";
+  return view;
+}

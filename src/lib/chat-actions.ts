@@ -142,6 +142,9 @@ export function describeAction(
   switch (action.type) {
     case "set_view": {
       const labels: Record<ViewId, string> = {
+        dashboard: "Dashboard",
+        master_data: "Master Data",
+        example_charts: "Example Chart",
         overview: "Overview",
         charts: "Charts",
         insights: "Insights",

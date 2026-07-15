@@ -276,7 +276,7 @@ export function parseVisualSql(input: string): { query?: VisualSqlQuery; error?:
     };
   }
 
-  const [, selectPart, , groupPart, orderPart, limitPart] = match;
+  const [, selectPart, , _wherePart, groupPart, orderPart, limitPart] = match;
   const selects = splitSelectList(selectPart).map(parseSelectItem);
   const groupBy = groupPart
     ? splitSelectList(groupPart).map((g) => unquoteSqlIdent(g.trim())).filter(Boolean)
@@ -284,21 +284,54 @@ export function parseVisualSql(input: string): { query?: VisualSqlQuery; error?:
 
   let orderBy: VisualSqlQuery["orderBy"];
   if (orderPart) {
-    const om = orderPart.trim().match(/^(\w+)(?:\s+(ASC|DESC))?$/i);
-    if (om) {
-      orderBy = { column: om[1], direction: om[2]?.toUpperCase() === "ASC" ? "asc" : "desc" };
+    const aggOm = orderPart
+      .trim()
+      .match(/^(AVG|SUM|MIN|MAX|COUNT)\s*\(\s*([^\)]+)\s*\)(?:\s+(ASC|DESC))?$/i);
+    const plainOm = orderPart.trim().match(/^(\w+)(?:\s+(ASC|DESC))?$/i);
+    if (aggOm) {
+      const fn = aggOm[1]!.toLowerCase();
+      const col = bareSqlIdent(aggOm[2]!);
+      orderBy = {
+        column: `${fn}_${col}_`.replace(/[^\w]+/g, "_"),
+        direction: aggOm[3]?.toUpperCase() === "ASC" ? "asc" : "desc",
+      };
+    } else if (plainOm) {
+      orderBy = {
+        column: plainOm[1]!,
+        direction: plainOm[2]?.toUpperCase() === "ASC" ? "asc" : "desc",
+      };
     }
   }
+
+  const parsedLimit = limitPart ? parseInt(limitPart, 10) : undefined;
 
   return {
     query: {
       selects,
       groupBy,
       orderBy,
-      limit: limitPart ? parseInt(limitPart, 10) : undefined,
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
       conditions: [],
     },
   };
+}
+
+function resolveOrderColumnKey(
+  orderColumn: string,
+  groupKey: string | null,
+  measureSelects: VisualSqlSelectItem[]
+): string {
+  if (groupKey && orderColumn === groupKey) return groupKey;
+  const aggFns = new Set(["avg", "sum", "min", "max", "count"]);
+  if (aggFns.has(orderColumn.toLowerCase())) {
+    const match =
+      measureSelects.find((s) => s.aggregation === orderColumn.toLowerCase()) ??
+      measureSelects[0];
+    return match?.alias ?? orderColumn;
+  }
+  const byAlias = measureSelects.find((s) => s.alias === orderColumn);
+  if (byAlias) return byAlias.alias;
+  return orderColumn;
 }
 
 export function executeVisualSql(
@@ -380,7 +413,7 @@ export function executeVisualSql(
       }));
 
     if (query.orderBy) {
-      const orderKey = query.orderBy.column;
+      const orderKey = resolveOrderColumnKey(query.orderBy.column, groupKey, measureSelects);
       const dir = query.orderBy.direction === "asc" ? 1 : -1;
       multiSeriesData = [...multiSeriesData].sort((a, b) => {
         const av = orderKey === groupKey ? a.name : Number(a[orderKey] ?? 0);
@@ -395,7 +428,8 @@ export function executeVisualSql(
       );
     }
 
-    const limit = query.limit ?? 12;
+    const limitRaw = query.limit ?? 12;
+    const limit = Number.isFinite(limitRaw) && limitRaw! > 0 ? limitRaw! : 12;
     multiSeriesData = multiSeriesData.slice(0, limit);
 
     const resultRows = multiSeriesData.map((row) => {
@@ -459,12 +493,14 @@ export function executeVisualSql(
 
     if (query.orderBy) {
       const dir = query.orderBy.direction === "asc" ? 1 : -1;
+      // ORDER BY avg / sum / … → sort by aggregated value (single series)
       chartData = [...chartData].sort((a, b) => (a.value - b.value) * dir);
     } else {
       chartData = [...chartData].sort((a, b) => b.value - a.value);
     }
 
-    const limit = query.limit ?? 12;
+    const limitRaw = query.limit ?? 12;
+    const limit = Number.isFinite(limitRaw) && limitRaw! > 0 ? limitRaw! : 12;
     chartData = chartData.slice(0, limit);
 
     const resultRows = chartData.map((p) => ({

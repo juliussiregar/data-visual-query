@@ -20,7 +20,12 @@ import {
 } from "lucide-react";
 import type { DashboardLayout, SheetData, WidgetConfig, WidgetVisualShape } from "@/lib/types";
 import { getVisibleWidgets, widgetLabel } from "@/lib/layout";
-import { WIDGET_SHAPES, WIDGET_SHAPE_GROUPS, createWidgetFromShape } from "@/lib/widget-catalog";
+import {
+  WIDGET_SHAPES,
+  WIDGET_SHAPE_GROUPS,
+  createWidgetFromShape,
+  applyShapeToWidget,
+} from "@/lib/widget-catalog";
 import { LayoutSilhouettePreview, ShapeSilhouette } from "./WidgetSilhouette";
 import { WidgetDataConfigurator, type WidgetDataConfiguratorHandle } from "./WidgetDataConfigurator";
 import { WidgetPreview } from "./WidgetPreview";
@@ -125,38 +130,44 @@ function BuilderDialog({
   const defaultSourceTable = activeDbTables[0];
   const isDatabase =
     activeDbTables.length > 0 || detectSourcesKind(sheetUrls) === "database";
+  const initializedRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
-      setDraft(structuredClone(layout));
-      setWizardMode(null);
-      setWizardStep(1);
-      setEditingWidget(null);
-      setValidationError(null);
+    if (!open) {
+      initializedRef.current = false;
+      return;
+    }
+    if (initializedRef.current) return;
+    initializedRef.current = true;
 
-      if (initialEditWidgetId) {
-        const target = layout.widgets.find(
-          (w) => w.id === initialEditWidgetId && w.visualShape
-        );
-        if (target) {
-          setEditingWidget(structuredClone(target));
-          setWizardMode("edit");
-          setWizardStep(2);
-          return;
-        }
-      }
+    setDraft(structuredClone(layout));
+    setWizardMode(null);
+    setWizardStep(1);
+    setEditingWidget(null);
+    setValidationError(null);
 
-      if (initialShape) {
-        const maxOrder = Math.max(0, ...layout.widgets.map((w) => w.order));
-        const widgetData = baseSheetForTable(defaultSourceTable);
-        setEditingWidget(
-          createWidgetFromShape(initialShape, widgetData, maxOrder, defaultSourceTable)
-        );
-        setWizardMode("add");
+    if (initialEditWidgetId) {
+      const target = layout.widgets.find(
+        (w) => w.id === initialEditWidgetId && w.visualShape
+      );
+      if (target) {
+        setEditingWidget(structuredClone(target));
+        setWizardMode("edit");
         setWizardStep(2);
+        return;
       }
     }
-  }, [open, layout, data, dbDatasets, defaultSourceTable, initialShape, initialEditWidgetId]);
+
+    if (initialShape) {
+      const maxOrder = Math.max(0, ...layout.widgets.map((w) => w.order));
+      const widgetData = baseSheetForTable(defaultSourceTable);
+      setEditingWidget(
+        createWidgetFromShape(initialShape, widgetData, maxOrder, defaultSourceTable)
+      );
+      setWizardMode("add");
+      setWizardStep(2);
+    }
+  }, [open, layout, initialEditWidgetId, initialShape, defaultSourceTable]);
 
   useEffect(() => {
     if (!open) return;
@@ -191,6 +202,13 @@ function BuilderDialog({
   };
 
   const pickShape = (shapeId: WidgetVisualShape) => {
+    if (wizardMode === "edit" && editingWidget) {
+      const sheet = baseSheetForTable(editingWidget.sourceTable ?? defaultSourceTable);
+      setEditingWidget(applyShapeToWidget(editingWidget, shapeId, sheet));
+      setValidationError(null);
+      setWizardStep(2);
+      return;
+    }
     setEditingWidget(
       createWidgetFromShape(shapeId, baseSheetForTable(defaultSourceTable), maxOrder(), defaultSourceTable)
     );
@@ -202,6 +220,11 @@ function BuilderDialog({
     setWizardMode("edit");
     setWizardStep(2);
     setEditingWidget(structuredClone(widget));
+  };
+
+  const goChangeType = () => {
+    setWizardStep(1);
+    setValidationError(null);
   };
 
   const cancelWizard = () => {
@@ -344,7 +367,9 @@ function BuilderDialog({
 
   const wizardSubtitle =
     wizardMode === "edit"
-      ? "Step 2 — update settings for this widget"
+      ? wizardStep === 1
+        ? "Step 1 — change visual type"
+        : "Step 2 — update settings for this widget"
       : wizardMode
         ? wizardStep === 1
           ? "Step 1 — pick a visual type"
@@ -401,11 +426,24 @@ function BuilderDialog({
             <div className="relative mt-4 flex items-center gap-2">
               <button
                 type="button"
-                onClick={wizardStep === 2 && wizardMode === "add" ? () => setWizardStep(1) : cancelWizard}
+                onClick={
+                  wizardStep === 2
+                    ? goChangeType
+                    : wizardMode === "edit"
+                      ? () => {
+                          setWizardStep(2);
+                          setValidationError(null);
+                        }
+                      : cancelWizard
+                }
                 className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                {wizardStep === 2 && wizardMode === "add" ? "Change type" : "Back to list"}
+                {wizardStep === 2
+                  ? "Change type"
+                  : wizardMode === "edit"
+                    ? "Back to configure"
+                    : "Back to list"}
               </button>
               <div className="ml-auto flex gap-1.5">
                 <span
@@ -438,7 +476,9 @@ function BuilderDialog({
               wizardStep === 1 ? (
                 <section className="space-y-5">
                   <p className="text-sm text-slate-600">
-                    What should this widget show? You&apos;ll configure columns and filters next.
+                    {wizardMode === "edit"
+                      ? "Pick a new type — title, sumber tabel, dan filter widget ini dipertahankan."
+                      : "What should this widget show? You'll configure columns and filters next."}
                   </p>
                   {WIDGET_SHAPE_GROUPS.map((group) => (
                     <div key={group.label}>
@@ -449,14 +489,25 @@ function BuilderDialog({
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                         {group.ids.map((id) => {
                           const shape = WIDGET_SHAPES.find((s) => s.id === id)!;
+                          const selected = editingWidget?.visualShape === shape.id;
                           return (
                             <button
                               key={shape.id}
                               type="button"
                               onClick={() => pickShape(shape.id)}
-                              className="group overflow-hidden rounded-xl border border-slate-200 bg-white p-3 text-left transition-all hover:border-indigo-300 hover:shadow-md hover:ring-2 hover:ring-indigo-100"
+                              className={cn(
+                                "group overflow-hidden rounded-xl border bg-white p-3 text-left transition-all hover:border-indigo-300 hover:shadow-md hover:ring-2 hover:ring-indigo-100",
+                                selected
+                                  ? "border-indigo-400 ring-2 ring-indigo-100"
+                                  : "border-slate-200"
+                              )}
                             >
-                              <ShapeSilhouette shape={shape.id} compact className="mb-2" />
+                              <ShapeSilhouette
+                                shape={shape.id}
+                                compact
+                                active={selected}
+                                className="mb-2"
+                              />
                               <p className="text-xs font-semibold text-slate-900">{shape.label}</p>
                               <p className="mt-0.5 text-[10px] leading-snug text-slate-500">
                                 {shape.description}
@@ -488,7 +539,7 @@ function BuilderDialog({
                           active
                           className="w-24 shrink-0"
                         />
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <p className="text-sm font-semibold text-slate-900">
                             {WIDGET_SHAPES.find((s) => s.id === editingWidget.visualShape)?.label}
                           </p>
@@ -496,6 +547,13 @@ function BuilderDialog({
                             Set options on the left — preview updates live on the right.
                           </p>
                         </div>
+                        <button
+                          type="button"
+                          onClick={goChangeType}
+                          className="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-indigo-200 hover:text-indigo-700"
+                        >
+                          Change type
+                        </button>
                       </div>
                     )}
                     <WidgetDataConfigurator

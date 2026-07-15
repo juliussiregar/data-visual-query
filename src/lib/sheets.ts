@@ -51,6 +51,8 @@ export interface SpreadsheetMetadata {
   workbookTitle: string | null;
   /** gid → nama tab */
   tabs: Record<string, string>;
+  /** Urutan tab sesuai ditemukan di HTML (bukan Object.keys numeric sort). */
+  tabOrder: string[];
 }
 
 export function extractWorkbookTitleFromHtml(html: string): string | null {
@@ -63,29 +65,47 @@ export function extractWorkbookTitleFromHtml(html: string): string | null {
   return null;
 }
 
-/** Parse daftar tab (gid → nama) dari HTML halaman Google Spreadsheet. */
+export interface ParsedTabs {
+  tabs: Record<string, string>;
+  tabOrder: string[];
+}
+
+/** Parse daftar tab dari HTML — pertahankan urutan kemunculan di dokumen. */
 export function parseSpreadsheetTabsFromHtml(html: string): Record<string, string> {
+  return parseSpreadsheetTabsDetailed(html).tabs;
+}
+
+export function parseSpreadsheetTabsDetailed(html: string): ParsedTabs {
   const tabs: Record<string, string> = {};
+  const tabOrder: string[] = [];
   const pattern = /\\"(\d+)\\",\[\{\\"1\\":\[\[0,0,\\"([^\\"]+)\\"/g;
 
   for (const match of html.matchAll(pattern)) {
-    tabs[match[1]] = match[2];
+    const gid = match[1];
+    const name = match[2];
+    if (!tabs[gid]) {
+      tabs[gid] = name;
+      tabOrder.push(gid);
+    }
   }
 
-  if (Object.keys(tabs).length === 0) {
+  if (tabOrder.length === 0) {
     const captions = [...html.matchAll(/docs-sheet-tab-caption">([^<]+)</g)].map((m) => m[1]);
     const activeGid = html.match(/id="(\d+)-grid-container"/)?.[1];
     if (activeGid && captions.length === 1) {
       tabs[activeGid] = captions[0];
+      tabOrder.push(activeGid);
     }
   }
 
-  return tabs;
+  return { tabs, tabOrder };
 }
 
 async function fetchSpreadsheetHtml(spreadsheetId: string, gid?: string): Promise<string | null> {
-  const pageUrl = gid
-    ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit?gid=${gid}`
+  // Jangan request gid=0 — sering invalid dan mengacaukan deteksi tab
+  const useGid = gid && gid !== "0" ? gid : undefined;
+  const pageUrl = useGid
+    ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit?gid=${useGid}`
     : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
 
   try {
@@ -105,14 +125,19 @@ async function fetchSpreadsheetHtml(spreadsheetId: string, gid?: string): Promis
 
 export async function fetchSpreadsheetMetadata(url: string): Promise<SpreadsheetMetadata> {
   const parsed = parseSheetUrl(url);
-  if (!parsed) return { workbookTitle: null, tabs: {} };
+  if (!parsed) return { workbookTitle: null, tabs: {}, tabOrder: [] };
 
-  const html = await fetchSpreadsheetHtml(parsed.spreadsheetId, parsed.gid);
-  if (!html) return { workbookTitle: null, tabs: {} };
+  const html = await fetchSpreadsheetHtml(
+    parsed.spreadsheetId,
+    /[#&?]gid=\d+/.test(url.trim()) ? parsed.gid : undefined
+  );
+  if (!html) return { workbookTitle: null, tabs: {}, tabOrder: [] };
 
+  const { tabs, tabOrder } = parseSpreadsheetTabsDetailed(html);
   return {
     workbookTitle: extractWorkbookTitleFromHtml(html),
-    tabs: parseSpreadsheetTabsFromHtml(html),
+    tabs,
+    tabOrder,
   };
 }
 
@@ -138,8 +163,13 @@ export async function resolveSheetDisplayName(url: string): Promise<string> {
   if (!parsed) return "Google Sheet";
 
   const meta = await fetchSpreadsheetMetadata(url);
-  const tabName = meta.tabs[parsed.gid];
-  const multiTab = Object.keys(meta.tabs).length > 1;
+  const hasExplicitGid = /[#&?]gid=\d+/.test(url.trim());
+  const resolvedGid =
+    hasExplicitGid && parsed.gid !== "0"
+      ? parsed.gid
+      : meta.tabOrder[0] ?? parsed.gid;
+  const tabName = meta.tabs[resolvedGid];
+  const multiTab = meta.tabOrder.length > 1;
   return formatSheetDisplayName(meta.workbookTitle, tabName, multiTab);
 }
 
@@ -161,16 +191,15 @@ export async function resolveSheetDisplayNames(
 
   await Promise.all(
     [...bySpreadsheet.entries()].map(async ([spreadsheetId, spreadsheetUrls]) => {
-      const firstGid = parseSheetUrl(spreadsheetUrls[0])?.gid;
-      const html = await fetchSpreadsheetHtml(spreadsheetId, firstGid);
+      const html = await fetchSpreadsheetHtml(spreadsheetId);
       if (!html) {
         for (const url of spreadsheetUrls) result[url] = "Google Sheet";
         return;
       }
 
       const workbookTitle = extractWorkbookTitleFromHtml(html);
-      const tabs = parseSpreadsheetTabsFromHtml(html);
-      const multiTab = Object.keys(tabs).length > 1;
+      const { tabs, tabOrder } = parseSpreadsheetTabsDetailed(html);
+      const multiTab = tabOrder.length > 1;
 
       for (const url of spreadsheetUrls) {
         const parsed = parseSheetUrl(url);
@@ -178,7 +207,12 @@ export async function resolveSheetDisplayNames(
           result[url] = "Google Sheet";
           continue;
         }
-        result[url] = formatSheetDisplayName(workbookTitle, tabs[parsed.gid], multiTab);
+        const hasExplicitGid = /[#&?]gid=\d+/.test(url.trim());
+        const resolvedGid =
+          hasExplicitGid && parsed.gid !== "0"
+            ? parsed.gid
+            : tabOrder[0] ?? parsed.gid;
+        result[url] = formatSheetDisplayName(workbookTitle, tabs[resolvedGid], multiTab);
       }
     })
   );
@@ -196,7 +230,25 @@ export async function fetchSheetData(url: string): Promise<Record<string, string
     throw new Error("URL Google Sheet tidak valid. Pastikan format link benar.");
   }
 
-  const csvUrl = getCsvExportUrl(parsed.spreadsheetId, parsed.gid);
+  const hasExplicitGid = /[#&?]gid=\d+/.test(url.trim());
+  let gid = parsed.gid;
+
+  // Link "Salin link" (usp=sharing) tanpa gid → ambil tab PERTAMA di workbook
+  // (urutan HTML), bukan Object.keys yang mengecilkan angka gid.
+  if (!hasExplicitGid || gid === "0") {
+    const meta = await fetchSpreadsheetMetadata(url);
+    const firstTab = meta.tabOrder[0];
+    if (firstTab) gid = firstTab;
+  }
+
+  return fetchSheetCsvRows(parsed.spreadsheetId, gid);
+}
+
+async function fetchSheetCsvRows(
+  spreadsheetId: string,
+  gid: string
+): Promise<Record<string, string>[]> {
+  const csvUrl = getCsvExportUrl(spreadsheetId, gid);
 
   const response = await fetch(csvUrl, {
     cache: "no-store",
@@ -207,8 +259,24 @@ export async function fetchSheetData(url: string): Promise<Record<string, string
   });
 
   if (!response.ok) {
+    if (response.status === 400 || response.status === 404) {
+      const html = await fetchSpreadsheetHtml(spreadsheetId);
+      const { tabOrder } = html ? parseSpreadsheetTabsDetailed(html) : { tabOrder: [] as string[] };
+      const fallbackGid = tabOrder[0];
+      if (fallbackGid && fallbackGid !== gid) {
+        return fetchSheetCsvRows(spreadsheetId, fallbackGid);
+      }
+      throw new Error(
+        `Tab sheet tidak ditemukan (gid=${gid}). Buka tab yang diinginkan di Google Sheets, lalu salin URL dari address bar (harus ada ?gid=...).`
+      );
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(
+        "Gagal mengambil data. Pastikan sheet di-share sebagai 'Anyone with the link can view'."
+      );
+    }
     throw new Error(
-      "Gagal mengambil data. Pastikan sheet di-share sebagai 'Anyone with the link can view'."
+      `Gagal mengambil data Google Sheet (HTTP ${response.status}). Coba salin ulang URL dari address bar browser (sertakan gid tab).`
     );
   }
 

@@ -69,24 +69,26 @@ export function ProjectSelector({
           type="button"
           onClick={() => setOpen(!open)}
           className={cn(
-            "flex min-w-0 shrink items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors max-w-[150px] sm:max-w-[220px] lg:max-w-[240px]",
+            "flex w-full max-w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left transition-colors sm:max-w-[min(240px,50vw)] sm:gap-2 sm:rounded-xl sm:px-3 sm:py-2",
             open
               ? "border-indigo-300 bg-indigo-50"
               : "border-slate-200 bg-white hover:border-slate-300"
           )}
         >
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-100">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-indigo-100 sm:rounded-lg">
             <FolderKanban className="h-3.5 w-3.5 text-indigo-600" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-slate-900">
               {activeProject?.name ?? "Pilih project"}
             </p>
-            <p className="truncate text-[10px] text-slate-500">{projects.length} project</p>
+            <p className="hidden truncate text-[10px] text-slate-500 sm:block">
+              {projects.length} project
+            </p>
           </div>
           <ChevronDown
             className={cn(
-              "h-4 w-4 shrink-0 text-slate-400 transition-transform",
+              "h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform sm:h-4 sm:w-4",
               open && "rotate-180"
             )}
           />

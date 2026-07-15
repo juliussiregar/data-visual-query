@@ -7,7 +7,7 @@ function buildDatabaseUrl(): string | undefined {
 
   const password = process.env.DB_PASSWORD ?? process.env.POSTGRES_PASSWORD;
   const host = process.env.DB_HOST ?? process.env.POSTGRES_HOST ?? "localhost";
-  const port = process.env.DB_PORT ?? process.env.POSTGRES_PORT ?? "54327";
+  const port = process.env.DB_PORT ?? process.env.POSTGRES_PORT ?? "5432";
   const database = process.env.DB_NAME ?? process.env.POSTGRES_DB ?? "sheetvision";
   const user = process.env.DB_USER ?? process.env.POSTGRES_USER ?? "sheetvision";
 

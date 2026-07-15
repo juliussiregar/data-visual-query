@@ -22,7 +22,10 @@ async function loadAnalyzedJoin(
   relation: TableRelation,
   connectionName?: string
 ): Promise<SheetData> {
-  const rows = await executeSqlQuery(config, relationToQuerySpec(relation), MAX_LOAD_ROWS);
+  const rows = await executeSqlQuery(config, relationToQuerySpec(relation), MAX_LOAD_ROWS, {
+    includeJoinSource: true,
+    ...(relation.outputColumns?.length ? { outputColumns: relation.outputColumns } : {}),
+  });
   const sourceUrl = `${sqlSourceLabel(config)}#join:${relation.alias}`;
   const data = analyzeSheetData(rows, sourceUrl, undefined, {
     mergeMode: false,

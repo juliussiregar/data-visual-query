@@ -317,6 +317,9 @@ export interface SuggestedFollowUp {
 }
 
 export type ViewId =
+  | "dashboard"
+  | "master_data"
+  | "example_charts"
   | "overview"
   | "charts"
   | "insights"
@@ -343,6 +346,11 @@ export interface WidgetConfig {
   span?: 1 | 2 | 3;
   /** Preferred width on the overview dashboard */
   layoutWidth?: "full" | "half";
+  /** Tile grid placement on overview (1-based column/row, span in grid units) */
+  gridCol?: number;
+  gridRow?: number;
+  gridColSpan?: number;
+  gridRowSpan?: number;
   /** Table widget: preset scroll area height */
   tablePanelHeight?: "sm" | "md" | "lg" | "xl";
   /** Table widget: custom height in px (from drag resize); overrides preset */
@@ -361,6 +369,63 @@ export interface WidgetConfig {
   dataQuery?: WidgetDataQuery;
   /** Format tampilan nilai: auto = deteksi dari nama kolom, currency = Rp, number = angka biasa */
   valueFormat?: "auto" | "currency" | "number";
+  /** Gauge widget (Fase 3) */
+  gaugeConfig?: GaugeWidgetConfig;
+  /** Chart komparasi multi-metrik (Fase 3) */
+  comparisonConfig?: ComparisonWidgetConfig;
+  /** Threshold / alert widget (Fase 3) */
+  thresholdConfig?: ThresholdWidgetConfig;
+}
+
+export type GaugeMode = "value" | "percent_target" | "range";
+
+export interface GaugeWidgetConfig {
+  mode: GaugeMode;
+  min?: number;
+  max?: number;
+  target?: number;
+}
+
+export type ComparisonMode = "side_by_side" | "multi_line" | "period_table";
+
+export interface ComparisonWidgetConfig {
+  mode: ComparisonMode;
+  categoryKey?: string;
+  measureKeys: string[];
+  periodKey?: string;
+}
+
+export type ThresholdOperator =
+  | import("./visual-query").QueryOperator
+  | "pct_change_gt"
+  | "pct_change_lt";
+
+export interface ThresholdWidgetConfig {
+  enabled: boolean;
+  measureKey?: string;
+  operator: ThresholdOperator;
+  value: string;
+  valueTo?: string;
+  periodKey?: string;
+  alertLabel?: string;
+  showCurrentValue?: boolean;
+  /** Show in-app alert panel / toast when breached (default true). */
+  notifyInApp?: boolean;
+  /** Kirim WhatsApp via gateway saat terlampaui (default false). */
+  notifyWhatsApp?: boolean;
+  /** Nomor tujuan, pisah koma/spasi — format 08… atau 62… */
+  whatsappPhones?: string;
+  /**
+   * Jeda minimum (menit) antar kirim WhatsApp.
+   * Dipakai saat mode `repeat`, atau sebagai rate-limit bila nilai berubah.
+   * Default di kode: 60 menit bila field kosong (widget lama).
+   */
+  whatsappCooldownMinutes?: number;
+  /**
+   * `on_change` (default) — kirim saat baru terpicu / nilai berubah; diam kalau data sama.
+   * `repeat` — ulangi tiap cooldown selama ambang masih terlampaui.
+   */
+  whatsappNotifyMode?: "on_change" | "repeat";
 }
 
 export type WidgetVisualShape =
@@ -370,7 +435,10 @@ export type WidgetVisualShape =
   | "donut"
   | "ranking"
   | "distribution"
-  | "table";
+  | "table"
+  | "gauge"
+  | "comparison"
+  | "threshold";
 
 export type WidgetAggregation = "count" | "sum" | "avg" | "min" | "max";
 
@@ -406,6 +474,8 @@ export interface DashboardLayout {
   mergeMode: boolean;
   widgets: WidgetConfig[];
   updatedAt: string;
+  /** Spasi antar widget: compact | normal | relaxed */
+  gridDensity?: import("./grid-density").GridDensity;
 }
 
 export type DashboardAction =

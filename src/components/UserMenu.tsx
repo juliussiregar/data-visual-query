@@ -36,11 +36,15 @@ export function UserMenu({ user, onLogout, onOpenSettings, onResetWorkspace }: U
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white py-1.5 pl-1.5 pr-2 transition-colors hover:bg-slate-50"
+        className={cn(
+          "flex items-center transition-colors hover:bg-slate-50",
+          "rounded-lg border border-slate-200 bg-white p-1 sm:gap-2 sm:rounded-xl sm:py-1.5 sm:pl-1.5 sm:pr-2"
+        )}
+        aria-label={`Menu akun ${user.name}`}
         aria-expanded={open}
         aria-haspopup="menu"
       >
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-[10px] font-bold text-white">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 text-[10px] font-bold text-white sm:rounded-lg">
           {initials(user.name)}
         </div>
         <div className="hidden min-w-0 text-left lg:block">
@@ -50,7 +54,10 @@ export function UserMenu({ user, onLogout, onOpenSettings, onResetWorkspace }: U
           <p className="text-[10px] text-slate-500">@{user.username}</p>
         </div>
         <ChevronDown
-          className={cn("h-3.5 w-3.5 text-slate-400 transition-transform", open && "rotate-180")}
+          className={cn(
+            "hidden h-3.5 w-3.5 text-slate-400 transition-transform sm:block",
+            open && "rotate-180"
+          )}
         />
       </button>
 

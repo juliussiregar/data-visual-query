@@ -388,6 +388,9 @@ export function SheetManagerMenu({
           <p className="mb-3 text-[11px] leading-relaxed text-slate-500">
             Gabungkan beberapa sheet menjadi satu tabel. Kolom{" "}
             <code className="rounded bg-slate-100 px-1">_sheet</code> menandai asal baris.
+            Untuk 2 tab dalam 1 file Google Sheet, paste URL dari address bar tiap tab (harus
+            beda <code className="rounded bg-slate-100 px-1">gid</code>) — link &quot;Salin
+            link&quot; saja biasanya sama dan tidak cukup.
           </p>
 
           <label className="mb-3 flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/50 p-2.5">
@@ -558,8 +561,9 @@ export function SheetManagerMenu({
           if (!open) updatePosition();
           setOpen(!open);
         }}
+        aria-label={isDatabase ? `Kelola tabel (${tableCount})` : `Kelola sheet (${tableCount})`}
         className={cn(
-          "flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors",
+          "flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors sm:gap-1.5 sm:rounded-xl sm:px-3 sm:py-2",
           className?.includes("w-full") && "w-full justify-center",
           open
             ? isDatabase
@@ -575,8 +579,8 @@ export function SheetManagerMenu({
         ) : (
           <Sheet className="h-3.5 w-3.5 text-indigo-500" />
         )}
-        <span className="hidden lg:inline">{triggerLabel}</span>
-        <span className="lg:hidden">{isDatabase ? "Tabel" : "Sheet"}</span>
+        <span className="hidden sm:inline">{triggerLabel}</span>
+        <span className="sm:hidden">{isDatabase ? "Tabel" : "Sheet"}</span>
         {isMulti && (
           <span
             className={cn(
@@ -587,7 +591,12 @@ export function SheetManagerMenu({
             {tableCount}
           </span>
         )}
-        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+        <ChevronDown
+          className={cn(
+            "hidden h-3.5 w-3.5 transition-transform sm:block",
+            open && "rotate-180"
+          )}
+        />
       </button>
       {mounted && panel && createPortal(panel, document.body)}
     </div>

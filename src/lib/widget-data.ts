@@ -461,6 +461,21 @@ export function widgetPreviewSummary(data: SheetData, widget: WidgetConfig): str
     return `${rows.length.toLocaleString()} matching rows · scroll · ${colCount} columns${summary}`;
   }
 
+  if (widget.visualShape === "gauge") {
+    const mode = widget.gaugeConfig?.mode ?? "value";
+    return `Gauge · mode ${mode} · ${rows.length.toLocaleString()} rows`;
+  }
+
+  if (widget.visualShape === "comparison") {
+    const n = widget.comparisonConfig?.measureKeys?.length ?? 0;
+    return `Komparasi · ${n} metrik · ${widget.comparisonConfig?.mode ?? "side_by_side"}`;
+  }
+
+  if (widget.visualShape === "threshold") {
+    if (widget.thresholdConfig?.enabled === false) return "Threshold · monitoring off";
+    return `Threshold · ${widget.thresholdConfig?.operator ?? "gt"} ${widget.thresholdConfig?.value ?? ""}`;
+  }
+
   const parts: string[] = [`${rows.length.toLocaleString()} rows`];
   if (q.groupByKey) {
     const col = data.columns.find((c) => c.key === q.groupByKey);
@@ -507,6 +522,28 @@ export function validateWidgetConfig(
 
   if (shape === "table" && (!q.displayColumns || q.displayColumns.length === 0) && !q.visualSql) {
     return "Select at least one column to display.";
+  }
+
+  if (shape === "gauge" && q.aggregation !== "count" && !q.measureKey) {
+    return "Choose a numeric column for the gauge.";
+  }
+
+  if (shape === "comparison") {
+    const keys = widget.comparisonConfig?.measureKeys ?? [];
+    if (keys.length === 0) return "Select at least one metric to compare.";
+    if (widget.comparisonConfig?.mode !== "period_table" && !q.groupByKey && !widget.comparisonConfig?.categoryKey) {
+      return "Choose a category column for comparison.";
+    }
+  }
+
+  if (shape === "threshold") {
+    const thr = widget.thresholdConfig;
+    if (thr?.enabled !== false && !thr?.measureKey && !q.measureKey) {
+      return "Choose a column to monitor.";
+    }
+    if (thr?.enabled !== false && thr?.operator === "between" && !thr.valueTo?.trim()) {
+      return "Enter the upper bound for between.";
+    }
   }
 
   for (const cond of q.conditions) {

@@ -25,6 +25,9 @@ const SHAPES: WidgetVisualShape[] = [
   "distribution",
   "ranking",
   "table",
+  "gauge",
+  "comparison",
+  "threshold",
 ];
 
 const AGGREGATIONS: WidgetAggregation[] = ["count", "sum", "avg", "min", "max"];

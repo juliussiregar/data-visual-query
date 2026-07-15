@@ -40,7 +40,7 @@ export function DataAlertsPanel({ alerts, onRefresh, className }: DataAlertsPane
             )}
           />
           <span className="text-sm font-medium text-slate-900">
-            {alerts.length} peringatan data
+            {alerts.length} peringatan
           </span>
           {criticalCount > 0 && (
             <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-700">

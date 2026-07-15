@@ -1,6 +1,6 @@
 import type { DatabaseType } from "@/lib/types";
 import { isMysqlFamily } from "@/lib/connectors/sql-types";
-import type { SqlJoinQuerySpec } from "@/lib/sql-query-types";
+import type { SqlJoinQuerySpec, SqlJoinType } from "@/lib/sql-query-types";
 
 export interface ParsedTableRef {
   schema: string;
@@ -49,10 +49,21 @@ function quoteIdentifier(dialect: DatabaseType, name: string): string {
 }
 
 function quoteTable(dialect: DatabaseType, ref: ParsedTableRef): string {
-  if (isMysqlFamily(dialect)) {
-    return `${quoteIdentifier(dialect, ref.schema)}.${quoteIdentifier(dialect, ref.name)}`;
-  }
   return `${quoteIdentifier(dialect, ref.schema)}.${quoteIdentifier(dialect, ref.name)}`;
+}
+
+function sqlJoinKeyword(joinType: SqlJoinType | undefined): string {
+  switch (joinType) {
+    case "inner":
+      return "INNER JOIN";
+    case "right":
+      return "RIGHT JOIN";
+    case "full":
+      return "FULL OUTER JOIN";
+    case "left":
+    default:
+      return "LEFT JOIN";
+  }
 }
 
 export interface JoinSqlQuery {
@@ -60,27 +71,95 @@ export interface JoinSqlQuery {
   params: unknown[];
 }
 
-export function buildJoinSelectSql(
+export interface BuildJoinSelectOptions {
+  /** Tambah kolom `_join_source` (joined / left_only / right_only). Default true. */
+  includeJoinSource?: boolean;
+  /**
+   * Alias hasil join (`tabel__kolom`) yang dipilih. Kosong = semua kolom.
+   * Kunci join + `_join_source` selalu ikut.
+   */
+  outputColumns?: string[];
+}
+
+/** Resolve which physical columns to SELECT for one table side. */
+export function resolveJoinTableSelectColumns(
+  tableName: string,
+  allColumns: string[],
+  options: {
+    outputColumns?: string[];
+    /** Physical column names that must always be selected (join keys). */
+    requiredPhysical?: string[];
+  }
+): string[] {
+  const required = new Set(
+    (options.requiredPhysical ?? []).filter((c) => allColumns.includes(c))
+  );
+  if (!options.outputColumns?.length) {
+    return allColumns;
+  }
+  const keep = new Set(options.outputColumns);
+  const selected: string[] = [];
+  for (const col of allColumns) {
+    const alias = qualifiedColumnAlias(tableName, col);
+    if (required.has(col) || keep.has(alias) || keep.has(col)) {
+      selected.push(col);
+    }
+  }
+  // Pastikan kunci wajib tetap ada meski daftar output aneh
+  for (const col of required) {
+    if (!selected.includes(col)) selected.push(col);
+  }
+  return selected.length > 0 ? selected : allColumns;
+}
+
+function buildJoinSourceExpr(
+  dialect: DatabaseType,
+  baseAlias: string,
+  joinAlias: string,
+  leftKey: string,
+  rightKey: string
+): string {
+  const lk = `${baseAlias}.${quoteIdentifier(dialect, leftKey)}`;
+  const rk = `${joinAlias}.${quoteIdentifier(dialect, rightKey)}`;
+  const asName = quoteIdentifier(dialect, "_join_source");
+  return (
+    `CASE ` +
+    `WHEN ${lk} IS NOT NULL AND ${rk} IS NOT NULL THEN 'joined' ` +
+    `WHEN ${lk} IS NOT NULL AND ${rk} IS NULL THEN 'left_only' ` +
+    `WHEN ${lk} IS NULL AND ${rk} IS NOT NULL THEN 'right_only' ` +
+    `ELSE 'joined' END AS ${asName}`
+  );
+}
+
+function buildSelectAndFrom(
   dialect: DatabaseType,
   defaultSchema: string,
   spec: SqlJoinQuerySpec,
   columnsByTable: Record<string, string[]>,
-  maxRows: number
-): JoinSqlQuery {
+  joinKeywordOverride?: string,
+  includeJoinSource = true,
+  outputColumns?: string[]
+): { selectSql: string; fromAndJoins: string } {
   if (!spec.baseTable?.trim()) throw new Error("baseTable wajib diisi");
   if (!spec.joins.length) throw new Error("Minimal satu join diperlukan");
 
   const baseRef = parseTableRef(spec.baseTable, defaultSchema);
   const baseAlias = "t0";
-  const tableAliases: { table: string; alias: string }[] = [
-    { table: spec.baseTable, alias: baseAlias },
-  ];
+  const firstJoin = spec.joins[0]!;
 
   const selectParts: string[] = [];
-  const appendColumns = (tableName: string, alias: string) => {
+  const appendColumns = (
+    tableName: string,
+    alias: string,
+    requiredPhysical: string[]
+  ) => {
     const cols = columnsByTable[tableName];
     if (!cols?.length) throw new Error(`Kolom tabel ${tableName} tidak ditemukan`);
-    for (const col of cols) {
+    const selected = resolveJoinTableSelectColumns(tableName, cols, {
+      outputColumns,
+      requiredPhysical,
+    });
+    for (const col of selected) {
       const outAlias = qualifiedColumnAlias(tableName, col);
       selectParts.push(
         `${alias}.${quoteIdentifier(dialect, col)} AS ${quoteIdentifier(dialect, outAlias)}`
@@ -88,32 +167,126 @@ export function buildJoinSelectSql(
     }
   };
 
-  appendColumns(spec.baseTable, baseAlias);
+  appendColumns(spec.baseTable, baseAlias, [firstJoin.leftKey]);
 
   const joinClauses: string[] = [];
   spec.joins.forEach((join, index) => {
     const joinAlias = `t${index + 1}`;
     const leftAlias = index === 0 ? baseAlias : `t${index}`;
     const joinRef = parseTableRef(join.table, defaultSchema);
-    tableAliases.push({ table: join.table, alias: joinAlias });
 
-    appendColumns(join.table, joinAlias);
+    appendColumns(join.table, joinAlias, [join.rightKey]);
 
-    const joinType = join.joinType === "inner" ? "INNER JOIN" : "LEFT JOIN";
+    const keyword =
+      joinKeywordOverride && index === 0
+        ? joinKeywordOverride
+        : sqlJoinKeyword(join.joinType);
     joinClauses.push(
-      `${joinType} ${quoteTable(dialect, joinRef)} AS ${joinAlias} ON ${leftAlias}.${quoteIdentifier(dialect, join.leftKey)} = ${joinAlias}.${quoteIdentifier(dialect, join.rightKey)}`
+      `${keyword} ${quoteTable(dialect, joinRef)} AS ${joinAlias} ON ${leftAlias}.${quoteIdentifier(dialect, join.leftKey)} = ${joinAlias}.${quoteIdentifier(dialect, join.rightKey)}`
     );
   });
 
-  const limitClause = isMysqlFamily(dialect) ? "LIMIT ?" : `LIMIT $${1}`;
-  const params = isMysqlFamily(dialect) ? [maxRows] : [maxRows];
+  if (includeJoinSource) {
+    selectParts.push(
+      buildJoinSourceExpr(dialect, baseAlias, "t1", firstJoin.leftKey, firstJoin.rightKey)
+    );
+  }
+
+  return {
+    selectSql: `SELECT ${selectParts.join(", ")}`,
+    fromAndJoins: [`FROM ${quoteTable(dialect, baseRef)} AS ${baseAlias}`, ...joinClauses].join(
+      "\n"
+    ),
+  };
+}
+
+/** MySQL tidak punya FULL OUTER JOIN — simulasi dengan LEFT ∪ RIGHT unmatched. */
+function buildMysqlFullOuterSql(
+  dialect: DatabaseType,
+  defaultSchema: string,
+  spec: SqlJoinQuerySpec,
+  columnsByTable: Record<string, string[]>,
+  maxRows: number,
+  includeJoinSource: boolean,
+  outputColumns?: string[]
+): JoinSqlQuery {
+  const first = spec.joins[0];
+  if (!first) throw new Error("Minimal satu join diperlukan");
+
+  const leftPart = buildSelectAndFrom(
+    dialect,
+    defaultSchema,
+    spec,
+    columnsByTable,
+    "LEFT JOIN",
+    includeJoinSource,
+    outputColumns
+  );
+  const rightPart = buildSelectAndFrom(
+    dialect,
+    defaultSchema,
+    spec,
+    columnsByTable,
+    "RIGHT JOIN",
+    includeJoinSource,
+    outputColumns
+  );
+
+  const rightOnlyFilter = `t0.${quoteIdentifier(dialect, first.leftKey)} IS NULL`;
 
   const sql = [
-    `SELECT ${selectParts.join(", ")}`,
-    `FROM ${quoteTable(dialect, baseRef)} AS ${baseAlias}`,
-    ...joinClauses,
-    limitClause,
+    `(${leftPart.selectSql}`,
+    leftPart.fromAndJoins,
+    `)`,
+    `UNION`,
+    `(${rightPart.selectSql}`,
+    rightPart.fromAndJoins,
+    `WHERE ${rightOnlyFilter}`,
+    `)`,
+    `LIMIT ?`,
   ].join("\n");
+
+  return { sql, params: [maxRows] };
+}
+
+export function buildJoinSelectSql(
+  dialect: DatabaseType,
+  defaultSchema: string,
+  spec: SqlJoinQuerySpec,
+  columnsByTable: Record<string, string[]>,
+  maxRows: number,
+  options?: BuildJoinSelectOptions
+): JoinSqlQuery {
+  const includeJoinSource = options?.includeJoinSource !== false;
+  const outputColumns = options?.outputColumns;
+  const firstJoinType = spec.joins[0]?.joinType ?? "left";
+
+  if (firstJoinType === "full" && isMysqlFamily(dialect)) {
+    return buildMysqlFullOuterSql(
+      dialect,
+      defaultSchema,
+      spec,
+      columnsByTable,
+      maxRows,
+      includeJoinSource,
+      outputColumns
+    );
+  }
+
+  const { selectSql, fromAndJoins } = buildSelectAndFrom(
+    dialect,
+    defaultSchema,
+    spec,
+    columnsByTable,
+    undefined,
+    includeJoinSource,
+    outputColumns
+  );
+
+  const limitClause = isMysqlFamily(dialect) ? "LIMIT ?" : `LIMIT $1`;
+  const params = [maxRows];
+
+  const sql = [selectSql, fromAndJoins, limitClause].join("\n");
 
   return { sql, params };
 }

@@ -3,6 +3,7 @@ import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import type { DatabaseConnectionProfile, DatabaseType } from "@/lib/types";
 import type { SqlConnectionConfig } from "@/lib/connectors/sql-types";
 import { normalizeDatabaseType } from "@/lib/connectors/sql-types";
+import { applySqlHostAliases } from "@/lib/connectors/sql-host-resolve";
 
 function rowToProfile(row: {
   id: string;
@@ -62,7 +63,7 @@ export async function getUserDbConnectionConfig(
 ): Promise<SqlConnectionConfig | null> {
   const row = await getUserDbConnection(userId, connectionId);
   if (!row) return null;
-  return {
+  return applySqlHostAliases({
     type: normalizeDatabaseType(row.dbType),
     host: row.host,
     port: row.port,
@@ -71,7 +72,7 @@ export async function getUserDbConnectionConfig(
     password: decryptSecret(row.passwordEncrypted),
     ssl: row.ssl,
     schema: row.schemaName,
-  };
+  });
 }
 
 export async function upsertUserDbConnection(

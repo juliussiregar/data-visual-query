@@ -8,6 +8,7 @@ import {
 } from "@/lib/connectors/sql-types";
 import { parsePostgresBody, testPostgresConnection, listPostgresTables, countPostgresTables, previewPostgresTable, loadPostgresTable, listPostgresForeignKeysBetween } from "@/lib/connectors/postgres";
 import { parseMysqlBody, testMysqlConnection, listMysqlTables, countMysqlTables, previewMysqlTable, loadMysqlTable, listMysqlForeignKeysBetween } from "@/lib/connectors/mysql";
+import { applySqlHostAliases } from "@/lib/connectors/sql-host-resolve";
 export { executeSqlQuery } from "@/lib/connectors/sql-query";
 import type { ForeignKeyEdge } from "@/lib/join-key-suggest";
 
@@ -29,9 +30,9 @@ export async function resolveSqlConfig(
 
   const type = normalizeDatabaseType(b.type);
   if (isMysqlFamily(type)) {
-    return { type, ...parseMysqlBody(body) };
+    return applySqlHostAliases({ type, ...parseMysqlBody(body) });
   }
-  return { type: "postgresql", ...parsePostgresBody(body) };
+  return applySqlHostAliases({ type: "postgresql", ...parsePostgresBody(body) });
 }
 
 export async function testSqlConnection(

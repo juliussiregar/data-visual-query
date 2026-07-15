@@ -134,6 +134,9 @@ export function ShapeSilhouette({
     ranking: "top_records",
     distribution: "distribution",
     table: "chart",
+    gauge: "chart",
+    comparison: "chart",
+    threshold: "chart",
   };
 
   if (shape === "table") {

@@ -7,11 +7,22 @@ import {
   ExternalLink,
   Menu,
   X,
+  PanelLeft,
+  PanelLeftClose,
+  LayoutGrid,
 } from "lucide-react";
 import type { SheetData, ViewId, DashboardLayout, DashboardAction, DataScope, WidgetProposal, WidgetProposalConfirmResult, WidgetProposalsConfirmResult } from "@/lib/types";
 import { applyWidgetProposal, cloneLayout } from "@/lib/widget-proposal";
 import { reanalyze, type Filters } from "@/lib/filters";
 import { computeDataAlerts } from "@/lib/alerts";
+import { pruneFiltersToFilterableColumns } from "@/lib/master-table-filters";
+import { filterDbDatasets } from "@/lib/db-table-datasets";
+import { parseSheetUrl } from "@/lib/sheets";
+import {
+  collectTriggeredThresholdWidgets,
+  recordNewThresholdBreaches,
+  thresholdBreachesToDataAlerts,
+} from "@/lib/threshold-alerts";
 import { findColumnKey, applyLayoutActions } from "@/lib/chat-actions";
 import { DataViewPanel } from "./DataViewPanel";
 import { ActiveFiltersBar } from "./ActiveFiltersBar";
@@ -57,6 +68,7 @@ import {
   copyDashboardShareUrl,
 } from "@/lib/layout-storage";
 import { useLayoutAutoSave, type LayoutSyncStatus } from "@/hooks/useLayoutAutoSave";
+import { useOverviewLayoutAutoSave } from "@/hooks/useOverviewLayoutAutoSave";
 import { rolePermissions } from "@/lib/auth";
 import { useAuth } from "@/hooks/useAuth";
 import { logAuditClient } from "@/lib/audit-log";
@@ -112,6 +124,25 @@ import { ProjectSettingsDialogContent } from "./ProjectSettingsDialogContent";
 import { WelcomeView } from "./WelcomeView";
 import { ViewPageShell } from "./ViewPageShell";
 import { MobileBottomNav } from "./MobileBottomNav";
+import { flatNavItemsForRole, MOBILE_PRIMARY_VIEWS } from "@/lib/nav-config";
+import {
+  ensureProjectRemake,
+  createProjectOverview,
+  updateProjectOverviewClient,
+  deleteProjectOverviewClient,
+  importMasterTableFromSheet,
+  resyncMasterTable,
+} from "@/lib/remake-storage";
+import { resolveOverviewDataSource } from "@/lib/master-overview-source";
+import type { OverviewFilters, ProjectOverview, ProjectRemakeState } from "@/lib/remake-types";
+import { getOverviewFromUrl, syncOverviewToUrl } from "@/lib/overview-url";
+import { loadSidebarHidden, saveSidebarHidden } from "@/lib/sidebar-prefs";
+import { MasterDataPanel } from "./MasterDataPanel";
+import { ExampleChartsPlaceholder } from "./ExampleChartsPlaceholder";
+import { OverviewFiltersBar } from "./OverviewFiltersBar";
+import { SidebarOverviewNav } from "./SidebarOverviewNav";
+import { CreateOverviewDialog } from "./CreateOverviewDialog";
+import { OverviewGalleryPage } from "./OverviewGalleryPage";
 import { cn } from "@/lib/utils";
 
 interface FunnelMetrics {
@@ -134,7 +165,7 @@ export function DashboardApp() {
   const [selectedDataTable, setSelectedDataTable] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeView, setActiveView] = useState<ViewId>(() => getViewFromUrl() ?? "overview");
+  const [activeView, setActiveView] = useState<ViewId>(() => getViewFromUrl() ?? "dashboard");
   const [filters, setFilters] = useState<Filters>({});
   const [lastUrl, setLastUrl] = useState("");
   const [sheetUrls, setSheetUrls] = useState<string[]>([]);
@@ -154,20 +185,43 @@ export function DashboardApp() {
   const [lastExportAt, setLastExportAt] = useState<Date | null>(null);
   const [visualQuery, setVisualQuery] = useState<VisualQuery>(EMPTY_VISUAL_QUERY);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
+  const [remakeState, setRemakeState] = useState<ProjectRemakeState | null>(null);
+  const [activeOverviewId, setActiveOverviewId] = useState<string | null>(null);
+  const [overviewFilters, setOverviewFilters] = useState<OverviewFilters>({});
+  const [sidebarHidden, setSidebarHidden] = useState(() => loadSidebarHidden(false));
+  const [masterDataFullView, setMasterDataFullView] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [createOverviewDialogOpen, setCreateOverviewDialogOpen] = useState(false);
+  const [creatingOverview, setCreatingOverview] = useState(false);
   const [showSettingsDialog, setShowSettingsDialog] = useState(false);
   const [settingsProject, setSettingsProject] = useState<Project | null>(null);
   const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
+  const [autoSyncRunning, setAutoSyncRunning] = useState(false);
+  const [lastAutoSyncAt, setLastAutoSyncAt] = useState<string | null>(null);
+  const [autoSyncConflict, setAutoSyncConflict] = useState<string | null>(null);
+  const autoSyncLockRef = useRef(false);
   const activeProjectRef = useRef<Project | null>(null);
   activeProjectRef.current = activeProject;
   const layoutRef = useRef<DashboardLayout | null>(null);
   layoutRef.current = layout;
   const selectedDataTableRef = useRef("");
   selectedDataTableRef.current = selectedDataTable;
+  const activeOverviewIdRef = useRef<string | null>(null);
+  activeOverviewIdRef.current = activeOverviewId;
+  const remakeStateRef = useRef<ProjectRemakeState | null>(null);
+  remakeStateRef.current = remakeState;
+  const overviewFiltersLoadedRef = useRef("{}");
+  const flushSaveRef = useRef<(override?: DashboardLayout) => Promise<boolean>>(async () => false);
 
   const resolveLayoutForReload = useCallback(
     (project?: Project | null): DashboardLayout | null | undefined => {
+      const remake = remakeStateRef.current;
+      const ovId = activeOverviewIdRef.current;
+      if (remake?.migrated && ovId) {
+        const ov = remake.overviews.find((o) => o.id === ovId);
+        if (ov) return ov.layout;
+      }
       if (project) {
         if (project.layout) return project.layout;
         if (project.id === activeProjectRef.current?.id && layoutRef.current) {
@@ -192,6 +246,12 @@ export function DashboardApp() {
     syncViewToUrl(activeView);
   }, [activeView]);
 
+  useEffect(() => {
+    if (activeView !== "master_data" && masterDataFullView) {
+      setMasterDataFullView(false);
+    }
+  }, [activeView, masterDataFullView]);
+
   const resetDashboardState = useCallback(() => {
     setSheetData(null);
     setDbDatasets(null);
@@ -199,7 +259,7 @@ export function DashboardApp() {
     setSelectedDataTable("");
     setLoading(false);
     setError(null);
-    setActiveView("overview");
+    setActiveView("dashboard");
     setFilters({});
     setLastUrl("");
     setSheetUrls([]);
@@ -215,10 +275,15 @@ export function DashboardApp() {
     setFunnelMetrics(null);
     setVisualQuery(EMPTY_VISUAL_QUERY);
     setActiveProject(null);
+    setRemakeState(null);
+    setActiveOverviewId(null);
+    setOverviewFilters({});
+    overviewFiltersLoadedRef.current = "{}";
     setProjects([]);
     setLoadingMessage(null);
     syncProjectToUrl(null);
-    syncViewToUrl("overview");
+    syncOverviewToUrl(null);
+    syncViewToUrl("dashboard");
   }, []);
 
   useEffect(() => {
@@ -243,7 +308,7 @@ export function DashboardApp() {
   }, [auth.user?.id, resetDashboardState]);
 
   useEffect(() => {
-    if (activeView !== "overview") {
+    if (activeView !== "dashboard" && activeView !== "overview") {
       setOverviewBuilderOpen(false);
     }
   }, [activeView]);
@@ -268,6 +333,43 @@ export function DashboardApp() {
     []
   );
 
+  const bootstrapRemake = useCallback(async (projectId: string) => {
+    const state = await ensureProjectRemake(projectId);
+    if (!state) return null;
+    setRemakeState(state);
+    const urlId = getOverviewFromUrl();
+    const overview = urlId
+      ? state.overviews.find((o) => o.id === urlId) ?? null
+      : null;
+    if (overview) {
+      setActiveOverviewId(overview.id);
+      syncOverviewToUrl(overview.id);
+      setOverviewFilters(overview.filters ?? {});
+      overviewFiltersLoadedRef.current = JSON.stringify(overview.filters ?? {});
+    } else {
+      setActiveOverviewId(null);
+      syncOverviewToUrl(null);
+      setOverviewFilters({});
+      overviewFiltersLoadedRef.current = "{}";
+    }
+    return { state, overview };
+  }, []);
+
+  const syncMasterTableFromSheet = useCallback(async (projectId: string, data: SheetData) => {
+    const state = remakeStateRef.current ?? (await ensureProjectRemake(projectId));
+    if (!state?.migrated) return;
+    if (state.masterTable && state.masterTable.rows.length > 0) {
+      if (!remakeStateRef.current) setRemakeState(state);
+      return;
+    }
+    const imported = await importMasterTableFromSheet(projectId, data, false);
+    if (!imported) return;
+    setRemakeState((prev) => ({
+      ...(prev ?? state),
+      masterTable: imported,
+    }));
+  }, []);
+
   const loadSheets = useCallback(
     async (
       urls: string[],
@@ -282,6 +384,9 @@ export function DashboardApp() {
       setError(null);
       setLastUrl(unique[0]);
       setSheetUrls(unique);
+      setActiveProject((prev) =>
+        prev ? { ...prev, sheetUrls: unique, mergeMode: merge || unique.length > 1 } : prev
+      );
       if (!preserveScope) {
         setFilters({});
         setDrillFilter(null);
@@ -317,13 +422,29 @@ export function DashboardApp() {
           unique,
           projectLayout ?? resolveLayoutForReload(activeProjectRef.current)
         );
+
+        const project = activeProjectRef.current;
+        if (project?.id) {
+          const mergeMode = merge || unique.length > 1;
+          const saved = await updateProject(project.id, {
+            sheetUrls: unique,
+            mergeMode,
+          });
+          if (saved) {
+            setActiveProject(saved);
+            setProjects((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+          }
+          if (json.rows?.length) {
+            void syncMasterTableFromSheet(project.id, json);
+          }
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Terjadi kesalahan");
       } finally {
         setLoading(false);
       }
     },
-    [initLayout, userRole, userId, resolveLayoutForReload]
+    [initLayout, userRole, userId, resolveLayoutForReload, syncMasterTableFromSheet]
   );
 
   const loadSheet = useCallback(
@@ -342,27 +463,35 @@ export function DashboardApp() {
     return list;
   }, []);
 
-  const openProject = useCallback((project: Project) => {
-    setActiveProject(project);
-    syncProjectToUrl(project.id);
-    setSheetUrls(project.sheetUrls);
-    if (project.sheetUrls[0]) setLastUrl(project.sheetUrls[0]);
-  }, []);
+  const openProject = useCallback(
+    (project: Project) => {
+      setActiveProject(project);
+      syncProjectToUrl(project.id);
+      setSheetUrls(project.sheetUrls);
+      if (project.sheetUrls[0]) setLastUrl(project.sheetUrls[0]);
+      void bootstrapRemake(project.id);
+    },
+    [bootstrapRemake]
+  );
 
   const loadProjectSheets = useCallback(
-    (project: Project) => {
-      openProject(project);
+    async (project: Project) => {
+      setActiveProject(project);
+      syncProjectToUrl(project.id);
+      setSheetUrls(project.sheetUrls);
+      if (project.sheetUrls[0]) setLastUrl(project.sheetUrls[0]);
+
+      const boot = await bootstrapRemake(project.id);
       if (project.sheetUrls.length > 0) {
-        void loadSheets(
-          project.sheetUrls,
-          project.mergeMode,
-          false,
-          resolveLayoutForReload(project)
-        );
+        const layoutArg =
+          boot?.state.migrated && boot.overview
+            ? boot.overview.layout
+            : resolveLayoutForReload(project);
+        void loadSheets(project.sheetUrls, project.mergeMode, false, layoutArg);
       }
       setHeroCollapsed(true);
     },
-    [loadSheets, openProject, resolveLayoutForReload]
+    [loadSheets, bootstrapRemake, resolveLayoutForReload]
   );
 
   const handleNewProject = useCallback(() => {
@@ -398,10 +527,35 @@ export function DashboardApp() {
 
   const handleAddSheetToMerge = useCallback(
     (url: string) => {
-      const next = [...new Set([...sheetUrls, url])];
+      const trimmed = url.trim();
+      if (!trimmed) return;
+      if (sheetUrls.some((u) => u.trim() === trimmed)) {
+        toast("Sheet ini sudah ada di daftar", "info");
+        return;
+      }
+      // Same spreadsheet + same gid (or both missing gid) would collapse to one source
+      const nextParsed = parseSheetUrl(trimmed);
+      if (nextParsed) {
+        const clash = sheetUrls.find((u) => {
+          const p = parseSheetUrl(u);
+          return (
+            p &&
+            p.spreadsheetId === nextParsed.spreadsheetId &&
+            p.gid === nextParsed.gid
+          );
+        });
+        if (clash) {
+          toast(
+            "Tab yang sama sudah dipakai. Buka tab lain di Google Sheets lalu salin URL address bar (harus ada ?gid=… berbeda).",
+            "error"
+          );
+          return;
+        }
+      }
+      const next = [...sheetUrls, trimmed];
       void loadSheets(next, true);
     },
-    [sheetUrls, loadSheets]
+    [sheetUrls, loadSheets, toast]
   );
 
   const handleRemoveSheetFromMerge = useCallback(
@@ -551,7 +705,7 @@ export function DashboardApp() {
           userRole
         );
         if (!isRefresh) {
-          setActiveView("overview");
+          setActiveView("dashboard");
           setHeroCollapsed(true);
         }
         await initLayout(data, urls, projectLayout ?? resolveLayoutForReload(activeProjectRef.current));
@@ -581,12 +735,12 @@ export function DashboardApp() {
           });
         } catch (err) {
           setError(err instanceof Error ? err.message : "Gagal memuat database");
-          setActiveView("overview");
+          setActiveView("dashboard");
         }
         return;
       }
 
-      setActiveView("overview");
+      setActiveView("dashboard");
     },
     [loadProjectSheets, loadFromDatabase, openProject, resolveLayoutForReload, fetchDatabaseProjectData]
   );
@@ -600,9 +754,11 @@ export function DashboardApp() {
       layoutRef.current = null;
       setLayout(null);
       setFilters({});
+      setOverviewFilters({});
+      setActiveOverviewId(null);
       setError(null);
       openProject(project);
-      setActiveView("overview");
+      setActiveView("dashboard");
       if (projectHasSource(project)) {
         setLoadingMessage("Memuat data…");
         void loadProject(project).finally(() => setLoadingMessage(null));
@@ -646,7 +802,7 @@ export function DashboardApp() {
       setActiveProject(project);
       syncProjectToUrl(project.id);
       setShowCreateDialog(false);
-      setActiveView("overview");
+      setActiveView("dashboard");
       setLoadingMessage("Memuat data…");
       void loadProject(project).finally(() => setLoadingMessage(null));
       void refreshProjects();
@@ -680,7 +836,7 @@ export function DashboardApp() {
         void loadProject(next).finally(() => setLoadingMessage(null));
       } else {
         syncProjectToUrl(null);
-        setActiveView("overview");
+        setActiveView("dashboard");
       }
     },
     [activeProject?.id, loadProject, projects]
@@ -766,12 +922,225 @@ export function DashboardApp() {
     [reloadProjectData]
   );
 
-  const { flushSave } = useLayoutAutoSave(
+  const remakeEnabled = Boolean(remakeState?.migrated && activeProject?.id);
+  const useRemakeOverview = Boolean(remakeEnabled && activeOverviewId);
+
+  useEffect(() => {
+    if (!activeProject?.id || !remakeEnabled || overviewBuilderOpen) {
+      setAutoSyncRunning(false);
+      setAutoSyncConflict(null);
+      return;
+    }
+    // Sheet & DB: re-sync mengikuti recipe (import / join / combine)
+    const timer = setInterval(() => {
+      if (autoSyncLockRef.current) return;
+      autoSyncLockRef.current = true;
+      setAutoSyncRunning(true);
+      void resyncMasterTable(activeProject.id)
+        .then((result) => {
+          setLastAutoSyncAt(new Date().toISOString());
+          setAutoSyncConflict(null);
+          setRemakeState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  masterTable: result.masterTable,
+                }
+              : prev
+          );
+        })
+        .catch((err) => {
+          const message = err instanceof Error ? err.message : "Auto-sync gagal";
+          if (message.includes("Schema conflict")) {
+            setError(message);
+            setAutoSyncConflict(message);
+          }
+        })
+        .finally(() => {
+          autoSyncLockRef.current = false;
+          setAutoSyncRunning(false);
+        });
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [activeProject, remakeEnabled, overviewBuilderOpen]);
+
+  const { flushSave: legacyFlushSave } = useLayoutAutoSave(
     layout,
-    Boolean(layout),
+    Boolean(layout) && !useRemakeOverview,
     setSyncStatus,
     activeProject?.id
   );
+  const { flushSave: overviewFlushSave } = useOverviewLayoutAutoSave(
+    layout,
+    Boolean(layout) && useRemakeOverview,
+    activeProject?.id,
+    activeOverviewId,
+    setSyncStatus
+  );
+  const flushSave = useRemakeOverview ? overviewFlushSave : legacyFlushSave;
+  flushSaveRef.current = flushSave;
+
+  const openOverviewGallery = useCallback(() => {
+    syncOverviewToUrl(null);
+    setActiveOverviewId(null);
+    setActiveView("dashboard");
+  }, []);
+
+  const handleNavChange = useCallback((view: ViewId) => {
+    const normalized = view === "overview" ? "dashboard" : view;
+    if (normalized !== "master_data") {
+      setMasterDataFullView(false);
+    }
+    if (normalized === "dashboard") {
+      syncOverviewToUrl(null);
+      setActiveOverviewId(null);
+    }
+    setActiveView(normalized);
+  }, []);
+
+  const applyOverview = useCallback(
+    async (overview: ProjectOverview, options?: { skipFlush?: boolean }) => {
+      if (!options?.skipFlush) await flushSaveRef.current();
+
+      const leavingId = activeOverviewIdRef.current;
+      const currentLayout = layoutRef.current;
+      if (leavingId && currentLayout && remakeStateRef.current) {
+        const patched = {
+          ...remakeStateRef.current,
+          overviews: remakeStateRef.current.overviews.map((o) =>
+            o.id === leavingId ? { ...o, layout: currentLayout } : o
+          ),
+        };
+        remakeStateRef.current = patched;
+        setRemakeState(patched);
+      }
+
+      const fresh =
+        remakeStateRef.current?.overviews.find((o) => o.id === overview.id) ?? overview;
+      setActiveOverviewId(fresh.id);
+      syncOverviewToUrl(fresh.id);
+      setOverviewFilters(fresh.filters ?? {});
+      overviewFiltersLoadedRef.current = JSON.stringify(fresh.filters ?? {});
+
+      const urls =
+        sheetUrls.length > 0
+          ? sheetUrls
+          : activeProjectRef.current?.sheetUrls ?? [];
+      if (urls.length === 0) return;
+
+      const dataForLayout =
+        resolveOverviewDataSource(remakeStateRef.current, sheetData) ?? sheetData;
+      if (!dataForLayout) return;
+
+      const base = fresh.layout
+        ? stripLegacyStarterPack(mergeLayoutWithData(fresh.layout, dataForLayout))
+        : createDefaultLayout(urls);
+      const next = { ...base, sheetUrls: urls };
+      setLayout(next);
+      layoutRef.current = next;
+    },
+    [sheetData, sheetUrls]
+  );
+
+  const handleCreateOverview = useCallback(
+    async (name: string) => {
+      if (!activeProject) return;
+      setCreatingOverview(true);
+      try {
+        await flushSaveRef.current();
+        const created = await createProjectOverview(activeProject.id, name);
+        if (!created) {
+          toast("Gagal membuat overview", "error");
+          return;
+        }
+        setRemakeState((prev) =>
+          prev ? { ...prev, overviews: [...prev.overviews, created] } : prev
+        );
+        setCreateOverviewDialogOpen(false);
+        setActiveView("dashboard");
+        await applyOverview(created, { skipFlush: true });
+        toast("Overview baru dibuat", "info");
+      } finally {
+        setCreatingOverview(false);
+      }
+    },
+    [activeProject, applyOverview, toast]
+  );
+
+  const handleRenameOverview = useCallback(
+    async (overviewId: string, name: string) => {
+      if (!activeProject) return;
+      const updated = await updateProjectOverviewClient(activeProject.id, overviewId, {
+        name,
+      });
+      if (!updated) return;
+      setRemakeState((prev) =>
+        prev
+          ? {
+              ...prev,
+              overviews: prev.overviews.map((o) => (o.id === overviewId ? updated : o)),
+            }
+          : prev
+      );
+    },
+    [activeProject]
+  );
+
+  const handleDeleteOverview = useCallback(
+    async (overviewId: string) => {
+      if (!activeProject) return;
+      const ok = await deleteProjectOverviewClient(activeProject.id, overviewId);
+      if (!ok) {
+        toast("Tidak dapat menghapus overview terakhir", "error");
+        return;
+      }
+      const remaining =
+        remakeState?.overviews.filter((o) => o.id !== overviewId) ?? [];
+      setRemakeState((prev) => (prev ? { ...prev, overviews: remaining } : prev));
+      const next = remaining[0];
+      if (next) await applyOverview(next, { skipFlush: true });
+      toast("Overview dihapus", "info");
+    },
+    [activeProject, applyOverview, remakeState?.overviews, toast]
+  );
+
+  const handleOverviewFiltersChange = useCallback((next: OverviewFilters) => {
+    setOverviewFilters(next);
+  }, []);
+
+  useEffect(() => {
+    const cols = remakeState?.masterTable?.columns;
+    if (!cols?.length) return;
+    setOverviewFilters((prev) => {
+      const pruned = pruneFiltersToFilterableColumns(prev, cols);
+      return JSON.stringify(pruned) === JSON.stringify(prev) ? prev : pruned;
+    });
+  }, [remakeState?.masterTable?.columns]);
+
+  useEffect(() => {
+    if (!useRemakeOverview || !activeProject?.id || !activeOverviewId) return;
+    const serialized = JSON.stringify(overviewFilters);
+    if (serialized === overviewFiltersLoadedRef.current) return;
+    const timer = setTimeout(() => {
+      void updateProjectOverviewClient(activeProject.id, activeOverviewId, {
+        filters: overviewFilters,
+      }).then((updated) => {
+        if (!updated) return;
+        overviewFiltersLoadedRef.current = serialized;
+        setRemakeState((prev) =>
+          prev
+            ? {
+                ...prev,
+                overviews: prev.overviews.map((o) =>
+                  o.id === updated.id ? updated : o
+                ),
+              }
+            : prev
+        );
+      });
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [overviewFilters, activeProject?.id, activeOverviewId, useRemakeOverview]);
 
   const handleSaveLayout = useCallback((next: DashboardLayout) => {
     setLayout(next);
@@ -907,13 +1276,20 @@ export function DashboardApp() {
     void boot();
   }, [auth.user, searchParams, openProject, refreshProjects, loadProject]);
 
+  const dashboardBaseData = useMemo(
+    () => resolveOverviewDataSource(remakeState, sheetData),
+    [remakeState, sheetData]
+  );
+
+  const filterSourceData = dashboardBaseData;
+
   const exploredData = useMemo(() => {
-    if (!sheetData) return null;
+    if (!dashboardBaseData) return null;
     if (selectedDataTable && dbDatasets?.[selectedDataTable]) {
       return dbDatasets[selectedDataTable];
     }
-    return sheetData;
-  }, [sheetData, dbDatasets, selectedDataTable]);
+    return dashboardBaseData;
+  }, [dashboardBaseData, dbDatasets, selectedDataTable]);
 
   const scopedBase = exploredData;
 
@@ -924,15 +1300,25 @@ export function DashboardApp() {
     return reanalyze({ ...scopedBase, rows }, {});
   }, [scopedBase, visualQuery]);
 
+  const isDashboardView = activeView === "dashboard" || activeView === "overview";
+
+  const toggleSidebar = useCallback(() => {
+    const next = !sidebarHidden;
+    setSidebarHidden(next);
+    saveSidebarHidden(next);
+  }, [sidebarHidden]);
+
+  const effectiveFilters = isDashboardView ? overviewFilters : filters;
+
   const displayData = useMemo(() => {
     if (!queryFilteredBase) return null;
-    let data = reanalyze(queryFilteredBase, filters);
+    let data = reanalyze(queryFilteredBase, effectiveFilters);
     const fields = activeProject?.derivedFields ?? [];
     if (fields.length > 0) {
       data = sheetDataWithDerivedFields(data, fields);
     }
     return data;
-  }, [queryFilteredBase, filters, activeProject?.derivedFields]);
+  }, [queryFilteredBase, effectiveFilters, activeProject?.derivedFields]);
 
   const enrichedDisplayData = useMemo(() => {
     if (!displayData) return null;
@@ -958,23 +1344,43 @@ export function DashboardApp() {
 
   const viewData = enrichedDisplayData ?? displayData;
 
+  /** Dataset per-tabel ikut filter overview (widget sourceTable sebelumnya bypass filter). */
+  const overviewScopedDbDatasets = useMemo(() => {
+    if (!isDashboardView) return dbDatasets;
+    return filterDbDatasets(dbDatasets, overviewFilters, (data, applicable) =>
+      reanalyze(data, applicable)
+    );
+  }, [dbDatasets, overviewFilters, isDashboardView]);
+
   const removeFilter = useCallback(
     (columnKey: string) => {
-      setFilters((prev) => {
-        const next = { ...prev };
-        delete next[columnKey];
-        return next;
-      });
+      if (isDashboardView) {
+        setOverviewFilters((prev) => {
+          const next = { ...prev };
+          delete next[columnKey];
+          return next;
+        });
+      } else {
+        setFilters((prev) => {
+          const next = { ...prev };
+          delete next[columnKey];
+          return next;
+        });
+      }
       setDrillFilter((prev) => (prev?.column === columnKey ? null : prev));
     },
-    []
+    [isDashboardView]
   );
 
   const clearAllFilters = useCallback(() => {
-    setFilters({});
+    if (isDashboardView) {
+      setOverviewFilters({});
+    } else {
+      setFilters({});
+    }
     setDrillFilter(null);
     toast("All filters cleared");
-  }, [toast]);
+  }, [isDashboardView, toast]);
 
   const handleExportCsv = useCallback(() => {
     if (!viewData || !perms.canExport) return;
@@ -994,6 +1400,52 @@ export function DashboardApp() {
     if (!sheetData || !displayData) return [];
     return computeDataAlerts(sheetData, displayData, filters, null, scopedRowCount);
   }, [sheetData, displayData, filters, scopedRowCount]);
+
+  const thresholdAlerts = useMemo(() => {
+    if (!displayData || !layout) return [];
+    const triggered = collectTriggeredThresholdWidgets(layout, displayData);
+    return thresholdBreachesToDataAlerts(triggered);
+  }, [displayData, layout]);
+
+  const combinedAlerts = useMemo(
+    () => [...thresholdAlerts, ...dataAlerts],
+    [thresholdAlerts, dataAlerts]
+  );
+
+  useEffect(() => {
+    if (!activeProject?.id || !displayData || !layout) return;
+    const triggered = collectTriggeredThresholdWidgets(layout, displayData);
+    const fresh = recordNewThresholdBreaches(
+      activeProject.id,
+      activeOverviewId,
+      triggered
+    );
+    if (fresh.length === 0) return;
+
+    // In-app toast + WhatsApp (dedupe server-side via /api/alerts/threshold-notify).
+    for (const breach of fresh) {
+      const wantInApp = breach.widget.thresholdConfig?.notifyInApp !== false;
+      if (wantInApp) {
+        toast(
+          `Alert: ${breach.label}${breach.currentValue ? ` (${breach.currentValue})` : ""}`,
+          "error"
+        );
+      }
+      if (breach.widget.thresholdConfig?.notifyWhatsApp && activeOverviewId) {
+        void fetch("/api/alerts/threshold-notify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: activeProject.id,
+            overviewId: activeOverviewId,
+            widgetId: breach.widget.id,
+          }),
+        }).catch(() => {
+          /* worker backup tiap 5 menit */
+        });
+      }
+    }
+  }, [activeProject?.id, activeOverviewId, displayData, layout, toast]);
 
   const handleSaveMetric = useCallback(
     (metric: SavedMetric) => {
@@ -1132,7 +1584,7 @@ export function DashboardApp() {
   );
 
   const handleWidgetProposalReceived = useCallback(() => {
-    setActiveView("overview");
+    setActiveView("dashboard");
     setMobileNav(false);
     toast(
       "Widget siap — klik Ya terapkan atau Lihat preview di chat untuk menambahkannya ke Overview.",
@@ -1155,7 +1607,7 @@ export function DashboardApp() {
 
       setLayout(next);
       void flushSave(next);
-      setActiveView("overview");
+      setActiveView("dashboard");
       setMobileNav(false);
       logAuditClient(
         "layout_change",
@@ -1204,7 +1656,7 @@ export function DashboardApp() {
 
       setLayout(working);
       void flushSave(working);
-      setActiveView("overview");
+      setActiveView("dashboard");
       setMobileNav(false);
       logAuditClient("layout_change", `AI widget batch: ${applied} widget`, { count: applied }, userRole);
       toast(
@@ -1241,7 +1693,7 @@ export function DashboardApp() {
       const next = { ...layout, widgets: [...layout.widgets, ...newWidgets] };
       setLayout(next);
       void flushSave(next);
-      setActiveView("overview");
+      setActiveView("dashboard");
 
       const label =
         mode === "both"
@@ -1296,18 +1748,80 @@ export function DashboardApp() {
       );
     }
 
-    if (!viewData || !sheetData) {
+    if (activeView === "example_charts") {
+      return (
+        <ExampleChartsPlaceholder
+          onCopyConfig={(_config, title) => toast(`Konfigurasi "${title}" disalin`, "info")}
+        />
+      );
+    }
+
+    if (activeView === "master_data") {
+      if (!activeProject) {
+        return renderWelcome();
+      }
+      return (
+        <MasterDataPanel
+          projectId={activeProject.id}
+          projectName={activeProject.name}
+          sheetUrls={
+            sheetUrls.length > 0 ? sheetUrls : activeProject.sheetUrls
+          }
+          sheetLabels={(sheetData as { sheetLabels?: Record<string, string> } | null)?.sheetLabels}
+          sheetData={sheetData}
+          activeDbTables={activeDbTables}
+          activeDbConnectionId={activeProject.activeDbConnectionId}
+          tableRelations={activeProject.tableRelations}
+          onTableRelationsChange={(relations) => {
+            setActiveProject((prev) =>
+              prev && prev.id === activeProject.id ? { ...prev, tableRelations: relations } : prev
+            );
+            setProjects((prev) =>
+              prev.map((p) =>
+                p.id === activeProject.id ? { ...p, tableRelations: relations } : p
+              )
+            );
+          }}
+          fullView={masterDataFullView}
+          onToggleFullView={() => setMasterDataFullView((prev) => !prev)}
+          onMasterChange={(master) => {
+            setRemakeState((prev) =>
+              prev ? { ...prev, masterTable: master } : prev
+            );
+          }}
+        />
+      );
+    }
+
+    if (!dashboardBaseData) {
+      return renderWelcome();
+    }
+
+    if (!viewData) {
       return renderWelcome();
     }
 
     switch (activeView) {
+      case "dashboard":
       case "overview":
+        if (remakeEnabled && remakeState && !activeOverviewId) {
+          return (
+            <OverviewGalleryPage
+              overviews={remakeState.overviews}
+              projectName={activeProject?.name}
+              data={dashboardBaseData}
+              canEdit={perms.canEditLayout}
+              onOpen={(ov) => void applyOverview(ov)}
+              onCreate={() => setCreateOverviewDialogOpen(true)}
+            />
+          );
+        }
         if (!layout) return null;
         return (
           <OverviewDashboard
-            data={sheetData}
-            derivedFields={activeProject?.derivedFields ?? []}
-            dbDatasets={dbDatasets}
+            data={displayData ?? dashboardBaseData}
+            derivedFields={displayData ? [] : (activeProject?.derivedFields ?? [])}
+            dbDatasets={overviewScopedDbDatasets}
             activeDbTables={activeDbTables}
             tableRelations={activeProject?.tableRelations}
             layout={layout}
@@ -1317,11 +1831,19 @@ export function DashboardApp() {
             onBuilderOpenChange={setOverviewBuilderOpen}
             onSaveLayout={handleSaveLayout}
             onSaveNow={(override) => void flushSave(override)}
+            onBackToGallery={remakeEnabled ? openOverviewGallery : undefined}
+            overviewName={
+              remakeState?.overviews.find((o) => o.id === activeOverviewId)?.name
+            }
             onResetLayout={() => {
               if (sheetData) {
                 const next = createDefaultLayout(sheetUrls);
                 setLayout(next);
-                if (activeProject) {
+                if (useRemakeOverview && activeProject && activeOverviewId) {
+                  void updateProjectOverviewClient(activeProject.id, activeOverviewId, {
+                    layout: next,
+                  });
+                } else if (activeProject) {
                   void updateProject(activeProject.id, { layout: next });
                   setActiveProject({ ...activeProject, layout: next });
                 }
@@ -1333,20 +1855,21 @@ export function DashboardApp() {
             onToggleMerge={handleToggleMergeMode}
             onReloadMerged={handleReloadMerged}
             onDerivedFieldsChange={handleDerivedFieldsChange}
+            canEditLayout={perms.canEditLayout}
           />
         );
 
       case "charts":
         return (
           <ChartsGallery
-            data={sheetData}
+            data={viewData}
             onDrillDown={(column, value) => {
               setFilters((prev) => ({ ...prev, [column]: value }));
               setDrillFilter({ column, value });
               setActiveView("data");
               toast(`Filter applied: ${value}`, "info");
             }}
-            onGoOverview={() => setActiveView("overview")}
+            onGoOverview={() => setActiveView("dashboard")}
           />
         );
 
@@ -1404,7 +1927,7 @@ export function DashboardApp() {
                 data={scopedBase}
                 query={visualQuery}
                 onChange={setVisualQuery}
-                onApplyToDashboard={() => setActiveView("overview")}
+                onApplyToDashboard={() => setActiveView("dashboard")}
                 onClear={() => setVisualQuery(EMPTY_VISUAL_QUERY)}
                 maskPII={perms.maskPII}
                 canExport={perms.canExport}
@@ -1421,7 +1944,7 @@ export function DashboardApp() {
     }
   };
 
-  const inDataDashboard = Boolean(sheetData && viewData);
+  const inDataDashboard = Boolean(dashboardBaseData && viewData);
   const isDatabaseProject = Boolean(
     activeProject && projectSourceType(activeProject) === "database"
   );
@@ -1437,10 +1960,50 @@ export function DashboardApp() {
   const headerConnectionLabel = sheetData?.dataset?.name?.includes(" · ")
     ? sheetData.dataset.name.split(" · ").slice(1).join(" · ")
     : sheetData?.dataset?.name ?? "";
+  const autoSyncStatusLabel =
+    activeProject && remakeEnabled
+      ? autoSyncConflict
+        ? "Sync conflict"
+        : autoSyncRunning
+          ? "Syncing..."
+          : lastAutoSyncAt
+            ? `Last sync ${new Date(lastAutoSyncAt).toLocaleTimeString("id-ID", {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              })}`
+            : "Waiting sync"
+      : null;
+  const showOverviewFiltersBar = Boolean(
+    remakeEnabled &&
+      remakeState &&
+      activeOverviewId &&
+      isDashboardView &&
+      remakeState.masterTable &&
+      filterSourceData
+  );
   const showFiltersBar =
     inDataDashboard &&
-    ["overview", "charts", "data", "query"].includes(activeView) &&
-    Object.values(filters).some((v) => v.trim());
+    ["dashboard", "overview", "charts", "data", "query"].includes(activeView) &&
+    Object.values(effectiveFilters).some((v) => v.trim()) &&
+    !showOverviewFiltersBar;
+
+  const filterColumnSource = filterSourceData ?? sheetData;
+
+  const dashboardOverviewNavNode = activeProject ? (
+      <SidebarOverviewNav
+        overviews={remakeState?.overviews ?? []}
+        activeId={activeOverviewId}
+        isActive={activeView === "dashboard" || activeView === "overview"}
+        canEdit={perms.canEditLayout && remakeEnabled}
+        onShowGallery={openOverviewGallery}
+        onSelect={(ov) => {
+          setActiveView("dashboard");
+          void applyOverview(ov);
+        }}
+        onOpenCreateDialog={() => setCreateOverviewDialogOpen(true)}
+      />
+    ) : null;
   const showAppShell = Boolean(auth.user);
 
   const handleLogout = useCallback(async () => {
@@ -1546,18 +2109,34 @@ export function DashboardApp() {
     <div className={cn("page-shell", sheetData && "page-shell--dashboard")}>
       {showAppShell && (
         <header className="layer-header sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 shadow-sm backdrop-blur-md">
-          <div className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-5">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex items-center gap-2 px-3 py-2 sm:gap-4 sm:px-5 sm:py-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
               <button
                 onClick={() => setMobileNav(!mobileNav)}
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+                className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+                aria-label={mobileNav ? "Tutup navigasi" : "Buka navigasi"}
               >
                 {mobileNav ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
               </button>
+              {isDashboardView && (
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  className="hidden rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 lg:inline-flex"
+                  title={sidebarHidden ? "Tampilkan sidebar" : "Sembunyikan sidebar"}
+                >
+                  {sidebarHidden ? (
+                    <PanelLeft className="h-5 w-5" />
+                  ) : (
+                    <PanelLeftClose className="h-5 w-5" />
+                  )}
+                </button>
+              )}
               <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 sm:flex">
                 <span className="text-xs font-bold text-white">SV</span>
               </div>
               <ProjectSelector
+                className="min-w-0 flex-1 sm:flex-none"
                 projects={projects}
                 activeProject={activeProject}
                 onSelect={(p) => handleSelectProject(p)}
@@ -1580,7 +2159,7 @@ export function DashboardApp() {
                         value={selectedDataTable}
                         onChange={(table) => {
                           setSelectedDataTable(table);
-                          if (activeView === "overview") {
+                          if (activeView === "dashboard" || activeView === "overview") {
                             setActiveView("data");
                           }
                         }}
@@ -1610,11 +2189,36 @@ export function DashboardApp() {
                       {sheetData?.dataset?.name ? ` · ${sheetData.dataset.name}` : ""}
                     </>
                   )}
+                  {autoSyncStatusLabel ? (
+                    <span
+                      className={cn(
+                        "ml-2 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium",
+                        autoSyncConflict
+                          ? "bg-amber-100 text-amber-800"
+                          : autoSyncRunning
+                            ? "bg-indigo-100 text-indigo-700"
+                            : "bg-slate-100 text-slate-600"
+                      )}
+                      title={autoSyncConflict ?? "Auto-sync project aktif setiap 10 detik"}
+                    >
+                      <span
+                        className={cn(
+                          "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                          autoSyncConflict
+                            ? "bg-amber-500"
+                            : autoSyncRunning
+                              ? "bg-indigo-500"
+                              : "bg-emerald-500"
+                        )}
+                      />
+                      {autoSyncStatusLabel}
+                    </span>
+                  ) : null}
                 </div>
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               <span
                 aria-hidden
                 className="mr-0.5 h-6 w-px shrink-0 bg-slate-200 sm:mr-1"
@@ -1646,44 +2250,102 @@ export function DashboardApp() {
         <div className="flex min-h-[calc(100dvh-4rem)]">
           <Sidebar
             active={activeView}
-            onChange={setActiveView}
+            onChange={handleNavChange}
             hasData={inDataDashboard}
             rowCount={viewData?.rows.length ?? 0}
             scopeLabel={null}
             role={userRole}
-            className="hidden w-[220px] shrink-0 lg:flex"
+            dashboardOverviewNav={dashboardOverviewNavNode}
+            className={cn(
+              "w-[220px] shrink-0",
+              sidebarHidden || masterDataFullView ? "hidden" : "hidden lg:flex"
+            )}
           />
 
-          {/* Mobile nav overlay */}
+          {/* Mobile nav overlay — z above .layer-header (100) so drawer covers sticky topbar */}
           {mobileNav && (
-            <div className="fixed inset-0 z-50 lg:hidden">
+            <div className="fixed inset-0 z-[110] lg:hidden">
               <div
-                className="absolute inset-0 cursor-pointer bg-slate-900/20 backdrop-blur-sm"
+                className="absolute inset-0 cursor-pointer bg-slate-900/40 backdrop-blur-sm"
                 onClick={() => setMobileNav(false)}
               />
               <Sidebar
                 active={activeView}
                 onChange={(v) => {
-                  setActiveView(v);
+                  handleNavChange(v);
                   setMobileNav(false);
                 }}
+                onClose={() => setMobileNav(false)}
                 hasData={inDataDashboard}
                 rowCount={viewData?.rows.length ?? 0}
                 scopeLabel={null}
                 role={userRole}
                 footer={renderSourceActions("col")}
-                className="absolute left-0 top-0 h-full w-[260px]"
+                dashboardOverviewNav={dashboardOverviewNavNode}
+                className="absolute left-0 top-0 flex h-full max-h-[100dvh] w-[min(280px,86vw)] shadow-xl"
               />
             </div>
           )}
 
           <main className="flex-1 overflow-y-auto bg-slate-100/50">
-            <div className="mx-auto max-w-7xl space-y-5 p-4 pb-20 sm:p-5 lg:p-6 lg:pb-6">
+            <div
+              className={cn(
+                "mx-auto space-y-5 p-4 pb-20 sm:p-5 lg:p-6 lg:pb-6",
+                masterDataFullView ? "max-w-none" : "max-w-7xl"
+              )}
+            >
               {error && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
                   {error}
                 </div>
               )}
+
+              <div className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200/80 bg-white p-1 shadow-sm lg:hidden">
+                {[
+                  ...(remakeEnabled
+                    ? [
+                        {
+                          id: "dashboard" as ViewId,
+                          label: "Overview",
+                          icon: LayoutGrid,
+                          requiresData: true as boolean | undefined,
+                        },
+                      ]
+                    : []),
+                  ...flatNavItemsForRole(userRole).filter((item) =>
+                    MOBILE_PRIMARY_VIEWS.includes(item.id)
+                  ),
+                ].map((item) => {
+                  const locked = Boolean(item.requiresData && !inDataDashboard);
+                  const isOverviewTab = item.id === "dashboard";
+                  const isActive =
+                    activeView === item.id ||
+                    (isOverviewTab && (activeView === "dashboard" || activeView === "overview"));
+                  return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      if (isOverviewTab) {
+                        openOverviewGallery();
+                        return;
+                      }
+                      setActiveView(locked ? "dashboard" : item.id);
+                    }}
+                    className={cn(
+                      "flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-all",
+                      isActive
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : locked
+                          ? "text-slate-400"
+                          : "text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                    )}
+                  >
+                    <item.icon className="h-3.5 w-3.5" />
+                    {item.label}
+                  </button>
+                  );
+                })}
+              </div>
 
               {inDataDashboard && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -1714,9 +2376,9 @@ export function DashboardApp() {
                 />
               )}
 
-              {inDataDashboard && dataAlerts.length > 0 && (
+              {inDataDashboard && combinedAlerts.length > 0 && (
                 <DataAlertsPanel
-                  alerts={dataAlerts}
+                  alerts={combinedAlerts}
                   onRefresh={() => loadSheet(lastUrl)}
                 />
               )}
@@ -1734,13 +2396,24 @@ export function DashboardApp() {
                   />
                 )}
 
-              {showFiltersBar && sheetData && viewData && (
+              {showFiltersBar && filterColumnSource && viewData && (
                 <ActiveFiltersBar
-                  filters={filters}
-                  columns={sheetData.columns}
+                  filters={effectiveFilters}
+                  columns={filterColumnSource.columns}
                   rowCount={viewData.rows.length}
                   onRemove={removeFilter}
                   onClearAll={clearAllFilters}
+                />
+              )}
+
+              {showOverviewFiltersBar && dashboardBaseData && viewData && (
+                <OverviewFiltersBar
+                  columns={remakeState!.masterTable!.columns}
+                  data={filterSourceData!}
+                  filters={overviewFilters}
+                  onChange={handleOverviewFiltersChange}
+                  totalRows={dashboardBaseData.rows.length}
+                  filteredRows={viewData.rows.length}
                 />
               )}
 
@@ -1757,7 +2430,7 @@ export function DashboardApp() {
             role={userRole}
           />
 
-          {viewData && layout && !overviewBuilderOpen && (
+          {viewData && layout && activeOverviewId && !overviewBuilderOpen && (
             <FloatingChatWidget
               userId={userId}
               data={viewData}
@@ -1781,6 +2454,13 @@ export function DashboardApp() {
           )}
         </div>
       )}
+
+      <CreateOverviewDialog
+        open={createOverviewDialogOpen}
+        onClose={() => setCreateOverviewDialogOpen(false)}
+        onSubmit={(name) => void handleCreateOverview(name)}
+        submitting={creatingOverview}
+      />
 
       <AppDialog
         open={showCreateDialog}

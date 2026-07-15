@@ -15,6 +15,15 @@ import { TopRecords } from "./TopRecords";
 import { DataTable } from "./DataTable";
 import { resolveTablePanelHeight } from "@/lib/table-panel";
 import { Eye } from "lucide-react";
+import {
+  buildGaugeFromWidget,
+  buildComparisonChartFromWidget,
+  buildComparisonPeriodTable,
+  evaluateThresholdFromWidget,
+} from "@/lib/widget-advanced";
+import { WidgetGauge } from "./WidgetGauge";
+import { WidgetComparison } from "./WidgetComparison";
+import { WidgetThreshold } from "./WidgetThreshold";
 
 interface WidgetPreviewProps {
   data: SheetData;
@@ -77,6 +86,30 @@ export function WidgetPreview({ data, widget }: WidgetPreviewProps) {
           />
         </div>
       );
+    }
+
+    if (widget.visualShape === "gauge") {
+      const gauge = buildGaugeFromWidget(data, widget);
+      if (!gauge) return empty;
+      return <WidgetGauge gauge={gauge} />;
+    }
+
+    if (widget.visualShape === "comparison") {
+      const mode = widget.comparisonConfig?.mode ?? "side_by_side";
+      if (mode === "period_table") {
+        const periodTable = buildComparisonPeriodTable(data, widget);
+        if (!periodTable?.deltas.length) return empty;
+        return <WidgetComparison mode="period_table" periodTable={periodTable} />;
+      }
+      const chart = buildComparisonChartFromWidget(data, widget);
+      if (!chart) return empty;
+      return <WidgetComparison mode={mode} chart={chart} />;
+    }
+
+    if (widget.visualShape === "threshold") {
+      const threshold = evaluateThresholdFromWidget(data, widget);
+      if (!threshold) return empty;
+      return <WidgetThreshold threshold={threshold} />;
     }
 
     const chart = buildChartFromWidget(data, widget);
