@@ -64,7 +64,7 @@ export function ProjectSelector({
 
   return (
     <>
-      <div ref={ref} className={cn("relative", className)}>
+      <div ref={ref} className={cn("relative min-w-0", className)}>
         <button
           type="button"
           onClick={() => setOpen(!open)}

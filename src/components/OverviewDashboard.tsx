@@ -462,7 +462,7 @@ export function OverviewDashboard({
           <button
             type="button"
             onClick={() => openEditWidget(widget.id)}
-            className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-white/95 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 shadow-sm backdrop-blur-sm transition-all hover:border-indigo-300 hover:text-indigo-700 sm:opacity-0 sm:group-hover:opacity-100"
+            className="absolute right-3 top-3 z-10 hidden items-center gap-1.5 rounded-lg border border-slate-200/80 bg-white/95 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 shadow-sm backdrop-blur-sm transition-all hover:border-indigo-300 hover:text-indigo-700 lg:flex lg:opacity-0 lg:group-hover:opacity-100"
             aria-label={`Edit ${widget.title ?? "widget"}`}
           >
             <Pencil className="h-3 w-3" />

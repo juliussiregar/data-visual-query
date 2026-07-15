@@ -44,7 +44,7 @@ export function AppDialog({
   if (!open || !mounted) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[200] flex items-end justify-center sm:items-center sm:p-4">
       <button
         type="button"
         aria-label="Tutup"
@@ -56,8 +56,8 @@ export function AppDialog({
         aria-modal
         aria-labelledby="app-dialog-title"
         className={cn(
-          "relative flex max-h-[min(90vh,720px)] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl",
-          size === "lg" ? "max-w-xl" : "max-w-md",
+          "relative flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white pb-safe shadow-2xl sm:max-h-[min(90vh,720px)] sm:rounded-2xl sm:pb-0",
+          size === "lg" ? "sm:max-w-xl" : "sm:max-w-md",
           className
         )}
       >

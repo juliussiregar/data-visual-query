@@ -47,7 +47,7 @@ export function UserMenu({ user, onLogout, onOpenSettings, onResetWorkspace }: U
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 text-[10px] font-bold text-white sm:rounded-lg">
           {initials(user.name)}
         </div>
-        <div className="hidden min-w-0 text-left sm:block">
+        <div className="hidden min-w-0 text-left lg:block">
           <p className="max-w-[90px] truncate text-xs font-medium leading-tight text-slate-800">
             {user.name}
           </p>
@@ -66,7 +66,7 @@ export function UserMenu({ user, onLogout, onOpenSettings, onResetWorkspace }: U
           role="menu"
           className="absolute right-0 top-full z-50 mt-1.5 w-52 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg shadow-slate-900/10"
         >
-          <div className="border-b border-slate-100 px-3 py-2 sm:hidden">
+          <div className="border-b border-slate-100 px-3 py-2 lg:hidden">
             <p className="text-xs font-medium text-slate-800">{user.name}</p>
             <p className="text-[10px] text-slate-500">@{user.username}</p>
           </div>
