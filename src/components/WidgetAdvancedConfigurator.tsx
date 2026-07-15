@@ -8,6 +8,7 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { QUERY_OPERATORS, OPERATOR_LABELS } from "@/lib/visual-query";
+import { ThresholdWhatsAppSettings } from "./ThresholdWhatsAppSettings";
 
 interface WidgetAdvancedConfiguratorProps {
   data: SheetData;
@@ -267,6 +268,47 @@ export function WidgetAdvancedConfigurator({
             />
             Aktifkan monitoring
           </label>
+          <label className="flex items-center gap-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={cfg.notifyInApp !== false}
+              disabled={!cfg.enabled}
+              onChange={(e) =>
+                onChange({ thresholdConfig: { ...cfg, notifyInApp: e.target.checked } })
+              }
+            />
+            Notifikasi in-app saat terlampaui
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.notifyWhatsApp)}
+              disabled={!cfg.enabled}
+              onChange={(e) =>
+                onChange({
+                  thresholdConfig: {
+                    ...cfg,
+                    notifyWhatsApp: e.target.checked,
+                    ...(e.target.checked
+                      ? {
+                          whatsappNotifyMode: cfg.whatsappNotifyMode ?? "on_change",
+                          whatsappCooldownMinutes: cfg.whatsappCooldownMinutes ?? 60,
+                        }
+                      : {}),
+                  },
+                })
+              }
+            />
+            Kirim WhatsApp saat terlampaui
+          </label>
+          <ThresholdWhatsAppSettings
+            cfg={cfg}
+            enabled={cfg.enabled}
+            widgetTitle={widget.title}
+            onChange={(patch) =>
+              onChange({ thresholdConfig: { ...cfg, ...patch } })
+            }
+          />
           <div className="grid gap-3 sm:grid-cols-2">
             <SelectField
               label="Kolom ukur"

@@ -22,7 +22,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
     console.error("[POST master-table/resync]", error);
     const message = error instanceof Error ? error.message : "Gagal re-sync";
     const status =
-      message.includes("belum didukung") || message.includes("Tidak ada sumber") ? 400 : 502;
+      message.includes("Tidak ada sumber") ||
+      message.includes("tidak lengkap") ||
+      message.includes("tidak ditemukan")
+        ? 400
+        : 502;
     return NextResponse.json({ error: message }, { status });
   }
 }

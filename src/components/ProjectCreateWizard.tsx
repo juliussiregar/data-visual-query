@@ -22,7 +22,6 @@ import { DatabaseConnectionQuickForm } from "./DatabaseConnectionQuickForm";
 import { DatabaseConnectionPicker } from "./DatabaseConnectionPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DbTableMultiSelect } from "./DbTableMultiSelect";
-import { ProjectTableRelationsEditor } from "./ProjectTableRelationsEditor";
 import { useToast } from "./ToastProvider";
 import type { TableRelation } from "@/lib/sql-query-types";
 import { cn } from "@/lib/utils";
@@ -370,12 +369,10 @@ export function ProjectCreateWizard({ onCreated, onCancel, compact }: ProjectCre
             />
           </div>
           {dbTables.length >= 2 && (
-            <ProjectTableRelationsEditor
-              dbTables={dbTables}
-              relations={tableRelations}
-              connection={selectedDb}
-              onChange={setTableRelations}
-            />
+            <p className="rounded-lg border border-violet-100 bg-violet-50/50 px-3 py-2 text-[11px] leading-relaxed text-violet-900/80">
+              Setelah project dibuat, join antar tabel dilakukan di tab <strong>Master Data</strong>{" "}
+              (sama alur dengan join Google Sheet).
+            </p>
           )}
         </div>
       )}

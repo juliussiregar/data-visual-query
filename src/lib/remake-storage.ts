@@ -87,6 +87,7 @@ export interface ComposeMasterInput {
     leftKey: string;
     rightKey: string;
     joinType: "inner" | "left" | "right" | "full";
+    outputColumns?: string[];
   };
 }
 
@@ -112,6 +113,30 @@ export async function composeMasterTable(
     if (error instanceof Error) throw error;
     return null;
   }
+}
+
+export async function composeMasterTableFromDbJoin(
+  projectId: string,
+  input: {
+    relationId?: string;
+    relationAlias?: string;
+    relation?: import("./sql-query-types").TableRelation;
+    connectionId?: string;
+  }
+): Promise<MasterTable | null> {
+  const res = await fetch(
+    `/api/user/projects/${encodeURIComponent(projectId)}/master-table/compose-db-join`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }
+  );
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : "Gagal materialize join DB");
+  }
+  return json.masterTable ?? null;
 }
 
 export async function resyncMasterTable(projectId: string) {

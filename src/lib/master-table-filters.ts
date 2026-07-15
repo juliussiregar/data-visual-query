@@ -1,4 +1,5 @@
 import type { MasterColumnDef, OverviewFilters } from "./remake-types";
+import { isBusinessColumn } from "./master-bi-layers";
 import { isSystemColumnKey } from "./master-table-import";
 
 export function defaultFilterableForType(_type: MasterColumnDef["type"]): boolean {
@@ -6,11 +7,25 @@ export function defaultFilterableForType(_type: MasterColumnDef["type"]): boolea
 }
 
 export function isFilterableMasterColumn(col: MasterColumnDef): boolean {
-  return Boolean(col.filterable) && !isSystemColumnKey(col.key);
+  // Kolom meta (_join_source, _row_id, …) bukan filter overview
+  return col.filterable !== false && isBusinessColumn(col) && !isSystemColumnKey(col.key);
 }
 
 export function getFilterableColumns(columns: MasterColumnDef[]): MasterColumnDef[] {
   return columns.filter(isFilterableMasterColumn);
+}
+
+/** Drop filter values for columns that are no longer filterable. */
+export function pruneFiltersToFilterableColumns(
+  filters: OverviewFilters,
+  columns: MasterColumnDef[]
+): OverviewFilters {
+  const allowed = new Set(getFilterableColumns(columns).map((c) => c.key));
+  const next: OverviewFilters = {};
+  for (const [key, value] of Object.entries(filters)) {
+    if (allowed.has(key) && value?.trim()) next[key] = value;
+  }
+  return next;
 }
 
 export function applyOverviewFiltersToRows(
@@ -22,6 +37,19 @@ export function applyOverviewFiltersToRows(
   return rows.filter((row) =>
     active.every(([key, value]) => (row[key] ?? "").trim() === value.trim())
   );
+}
+
+/** Subset filter yang kolomnya ada di dataset (hindari mengosongkan tabel tidak terkait). */
+export function pickApplicableOverviewFilters(
+  columns: { key: string }[],
+  filters: OverviewFilters
+): OverviewFilters {
+  const keys = new Set(columns.map((c) => c.key));
+  const next: OverviewFilters = {};
+  for (const [key, value] of Object.entries(filters)) {
+    if (value?.trim() && keys.has(key)) next[key] = value.trim();
+  }
+  return next;
 }
 
 export function distinctValuesForColumn(

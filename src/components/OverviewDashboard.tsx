@@ -24,7 +24,14 @@ import {
 } from "@/lib/widget-data";
 import { DataTable } from "./DataTable";
 import { TableWidgetPanel } from "./TableWidgetPanel";
-import { resolveTablePanelHeight, tablePanelNeedsScroll } from "@/lib/table-panel";
+import {
+  TABLE_AUTO_FIT_MAX_ROWS,
+  idealTableGridRowSpan,
+  preferredTablePanelHeight,
+  resolveTablePanelHeight,
+  tablePanelHeightFromRowSpan,
+  tablePanelNeedsScroll,
+} from "@/lib/table-panel";
 import { cn } from "@/lib/utils";
 import { Pencil, Download, ChevronLeft } from "lucide-react";
 import { buildLayoutFromTemplate } from "@/lib/dashboard-templates";
@@ -44,7 +51,7 @@ import {
   overviewRootSpacing,
   type GridDensity,
 } from "@/lib/grid-density";
-import { widgetGridPatch } from "@/lib/overview-grid";
+import { gridResizeBounds, widgetGridPatch } from "@/lib/overview-grid";
 import { OverviewWidgetCanvas } from "./OverviewWidgetCanvas";
 import { OverviewLayoutEditCoach } from "./OverviewLayoutEditCoach";
 
@@ -104,12 +111,80 @@ export function OverviewDashboard({
   const [editWidgetId, setEditWidgetId] = useState<string | undefined>();
   const visible = getVisibleWidgets(layout);
   const { toast } = useToast();
+  const gridDensity = normalizeGridDensity(layout.gridDensity);
 
   const dataForWidget = (widget: WidgetConfig) =>
     sheetDataWithDerivedFields(
       resolveWidgetSheetData(data, dbDatasets, widget),
       derivedFields
     );
+
+  /** Samakan tinggi ubin/panel tabel dengan data (tumbuh ke bawah s.d. ~15 baris). */
+  useEffect(() => {
+    if (!canEditLayout || layoutEditMode) return;
+
+    let next = layout;
+    let changed = false;
+
+    for (const w of layout.widgets) {
+      if (w.visualShape !== "table" || w.visible === false) continue;
+      const table = buildTableFromWidget(dataForWidget(w), w);
+      if (!table.rows.length) continue;
+
+      const preferredH = preferredTablePanelHeight(
+        table.totalRows,
+        Boolean(table.summaryRow)
+      );
+      const bounds = gridResizeBounds(w);
+      const patch: Partial<WidgetConfig> = {};
+
+      const tooShortSaved =
+        table.totalRows >= TABLE_AUTO_FIT_MAX_ROWS &&
+        (w.tablePanelHeightPx == null || w.tablePanelHeightPx < preferredH * 0.85);
+      const tooTallSaved =
+        table.totalRows > 0 &&
+        table.totalRows <= TABLE_AUTO_FIT_MAX_ROWS &&
+        w.tablePanelHeightPx != null &&
+        w.tablePanelHeightPx > preferredH * 1.12;
+
+      if (tooShortSaved || tooTallSaved || w.tablePanelHeightPx == null) {
+        patch.tablePanelHeightPx = preferredH;
+      }
+
+      const panelH = patch.tablePanelHeightPx ??
+        resolveTablePanelHeight(w, {
+          rowCount: table.totalRows,
+          hasSummaryRow: Boolean(table.summaryRow),
+        });
+      const ideal = Math.min(
+        bounds.maxRowSpan,
+        Math.max(bounds.minRowSpan, idealTableGridRowSpan(panelH, gridDensity))
+      );
+      const current = w.gridRowSpan ?? ideal;
+      // Sync ubin dengan tinggi panel (ikut membesar/menyusut); hindari ubin jauh lebih tinggi dari isi
+      const shouldShrink = current > ideal + 1;
+      const shouldGrow = current < ideal;
+
+      if (shouldShrink || shouldGrow) {
+        patch.gridRowSpan = ideal;
+      }
+
+      if (Object.keys(patch).length === 0) continue;
+      if (
+        patch.tablePanelHeightPx === w.tablePanelHeightPx &&
+        patch.gridRowSpan === w.gridRowSpan
+      ) {
+        continue;
+      }
+      next = updateWidget(next, w.id, patch);
+      changed = true;
+    }
+
+    if (!changed) return;
+    onSaveLayout(next);
+    onSaveNow(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, gridDensity, canEditLayout, layoutEditMode, data, dbDatasets, derivedFields]);
 
   useEffect(() => {
     onBuilderOpenChange?.(builderOpen);
@@ -142,7 +217,16 @@ export function OverviewDashboard({
   };
 
   const handleTableHeightChange = (widgetId: string, px: number) => {
-    const next = updateWidget(layout, widgetId, { tablePanelHeightPx: px });
+    const widget = layout.widgets.find((w) => w.id === widgetId);
+    const bounds = widget ? gridResizeBounds(widget) : null;
+    const rowSpan = Math.min(
+      bounds?.maxRowSpan ?? 16,
+      Math.max(bounds?.minRowSpan ?? 4, idealTableGridRowSpan(px, gridDensity))
+    );
+    const next = updateWidget(layout, widgetId, {
+      tablePanelHeightPx: px,
+      gridRowSpan: rowSpan,
+    });
     onSaveLayout(next);
     onSaveNow(next);
   };
@@ -178,8 +262,6 @@ export function OverviewDashboard({
     shape === "line" ||
     shape === "donut" ||
     shape === "comparison";
-
-  const gridDensity = normalizeGridDensity(layout.gridDensity);
 
   const handleGridDensityChange = (density: GridDensity) => {
     const next = { ...layout, gridDensity: density };
@@ -344,12 +426,19 @@ export function OverviewDashboard({
       rect: import("@/lib/overview-grid").WidgetGridRect;
       kind: "move" | "resize";
     }) => {
-      const next = updateWidget(layout, payload.widgetId, widgetGridPatch(payload.rect));
+      const widget = layout.widgets.find((w) => w.id === payload.widgetId);
+      let patch: Partial<WidgetConfig> = widgetGridPatch(payload.rect);
+      if (widget?.visualShape === "table" && payload.kind === "resize") {
+        patch = {
+          ...patch,
+          tablePanelHeightPx: tablePanelHeightFromRowSpan(payload.rect.rowSpan, gridDensity),
+        };
+      }
+      const next = updateWidget(layout, payload.widgetId, patch);
       onSaveLayout(next);
-      // Defer persist slightly so rapid adjustments feel smooth
       window.setTimeout(() => onSaveNow(next), 120);
     },
-    [layout, onSaveLayout, onSaveNow]
+    [layout, onSaveLayout, onSaveNow, gridDensity]
   );
 
   const renderWidget = (
@@ -359,11 +448,13 @@ export function OverviewDashboard({
     const content = renderWidgetContent(widget, { compactStat: ctx.compactStat });
     if (!content) return null;
     const usesInlineEdit = widgetUsesInlineEdit(widget.visualShape);
+    const isTableWidget = widget.visualShape === "table";
 
     return (
       <div
         className={cn(
-          "group relative flex h-full min-h-0 flex-col",
+          "group relative flex min-h-0 flex-col rounded-xl transition-shadow",
+          isTableWidget ? "h-auto" : "h-full",
           !layoutEditMode && "animate-fade-in-up"
         )}
       >
@@ -378,7 +469,14 @@ export function OverviewDashboard({
             Edit
           </button>
         )}
-        <div className="min-h-0 flex-1 overflow-hidden">{content}</div>
+        <div
+          className={cn(
+            "flex min-h-0 flex-col overflow-hidden",
+            !isTableWidget && "flex-1"
+          )}
+        >
+          {content}
+        </div>
       </div>
     );
   };

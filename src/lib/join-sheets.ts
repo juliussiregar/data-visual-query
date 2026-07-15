@@ -3,12 +3,18 @@ import type { SheetData } from "./types";
 
 const JOIN_SOURCE = "_join_source";
 
+/** Alias publik untuk meta kolom status join (joined / left_only / …). */
+export const JOIN_SOURCE_COLUMN = JOIN_SOURCE;
+export const JOIN_META_COLUMN_KEY = JOIN_SOURCE;
+
 export type JoinType = "inner" | "left" | "right" | "full";
 
 export interface JoinConfig {
   leftKey: string;
   rightKey: string;
   joinType?: JoinType;
+  /** If set, only these columns (+ keys + `_join_source`) are kept in the result. */
+  outputColumns?: string[];
 }
 
 const JOIN_KEY_CANDIDATES = [
@@ -122,7 +128,7 @@ export function joinSheetDataSets(
     joinMode: true,
   });
 
-  return {
+  const joined: SheetData = {
     ...result,
     dataset: result.dataset
       ? {
@@ -131,6 +137,48 @@ export function joinSheetDataSets(
           name: "Joined dataset",
         }
       : undefined,
+  };
+
+  return projectJoinOutputColumns(joined, config.outputColumns, [leftKey, rightKey]);
+}
+
+/** Keep only selected output columns (+ join keys + `_join_source` + matching `__right` twins). */
+export function projectJoinOutputColumns(
+  data: SheetData,
+  outputColumns: string[] | undefined,
+  requiredKeys: string[]
+): SheetData {
+  if (!outputColumns?.length) return data;
+
+  const keep = new Set<string>([JOIN_SOURCE, ...requiredKeys, ...outputColumns]);
+  for (const col of data.columns) {
+    if (!col.key.endsWith("__right")) continue;
+    const base = col.key.slice(0, -"__right".length);
+    if (keep.has(base) || keep.has(col.key)) keep.add(col.key);
+  }
+
+  const filteredRows = data.rows.map((row) => {
+    const next: Record<string, string> = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (keep.has(key)) next[key] = value;
+    }
+    return next;
+  });
+
+  const projected = analyzeSheetData(filteredRows, data.sourceUrl, data.fetchedAt, {
+    mergeMode: false,
+    joinMode: true,
+  });
+
+  return {
+    ...projected,
+    dataset: projected.dataset
+      ? {
+          ...projected.dataset,
+          sourceType: data.dataset?.sourceType ?? "merged",
+          name: data.dataset?.name ?? "Joined dataset",
+        }
+      : data.dataset,
   };
 }
 

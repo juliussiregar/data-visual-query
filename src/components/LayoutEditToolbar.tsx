@@ -56,7 +56,10 @@ export function LayoutEditToolbar({
               {selectedWidgetId ? " · 1 dipilih" : " · pilih widget di bawah"}
             </span>
           ) : (
-            <span className="text-slate-400"> · grid 12 kolom</span>
+            <span className="text-slate-400">
+              {" "}
+              · Pindah & ukuran untuk susun layout
+            </span>
           )}
         </p>
         {onGridDensityChange && !layoutEditMode && (
@@ -90,9 +93,10 @@ export function LayoutEditToolbar({
                 ? "border-indigo-500 bg-indigo-600 text-white shadow-md hover:bg-indigo-700"
                 : "border-slate-200 bg-white text-slate-700 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
             )}
+            title="Pindahkan widget (drag) dan ubah ukuran lewat tepi ubin"
           >
             <LayoutGrid className="h-3.5 w-3.5" />
-            {layoutEditMode ? "Selesai" : "Atur layout"}
+            {layoutEditMode ? "Selesai" : "Pindah & ukuran"}
           </button>
         )}
         <button

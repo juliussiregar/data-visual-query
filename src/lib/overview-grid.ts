@@ -89,6 +89,9 @@ export function gridResizeBounds(widget: WidgetConfig): {
   if (widget.visualShape === "stat") {
     return { minColSpan: 2, minRowSpan: 2, maxColSpan: 6, maxRowSpan: 4 };
   }
+  if (widget.visualShape === "table") {
+    return { minColSpan: 4, minRowSpan: 3, maxColSpan: 12, maxRowSpan: 16 };
+  }
   if (isForcedFullWidth(widget)) {
     return { minColSpan: 6, minRowSpan: 3, maxColSpan: 12, maxRowSpan: 10 };
   }
@@ -100,10 +103,14 @@ export function defaultGridSize(widget: WidgetConfig): Pick<WidgetGridRect, "col
     return { colSpan: widget.gridColSpan, rowSpan: widget.gridRowSpan };
   }
 
+  if (widget.visualShape === "table") {
+    return { colSpan: 12, rowSpan: 5 };
+  }
+
   if (isForcedFullWidth(widget)) {
     return {
       colSpan: 12,
-      rowSpan: widget.visualShape === "table" ? 7 : 5,
+      rowSpan: 5,
     };
   }
 

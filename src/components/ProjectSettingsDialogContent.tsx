@@ -26,7 +26,6 @@ import { resolveProjectDbTables } from "@/lib/db-table-datasets";
 import { DatabaseConnectionQuickForm } from "./DatabaseConnectionQuickForm";
 import { DbTableMultiSelect } from "./DbTableMultiSelect";
 import { ProjectSourceVerify } from "./ProjectSourceVerify";
-import { ProjectTableRelationsEditor } from "./ProjectTableRelationsEditor";
 import { formatDbTableLabel } from "@/lib/db-table-datasets";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { TableRelation } from "@/lib/sql-query-types";
@@ -502,18 +501,25 @@ export function ProjectSettingsDialogContent({
                       truncated={tablesTruncated}
                       onSearchTables={searchTables}
                       onPreviewTable={previewTable}
-                      onChange={setDbTables}
+                      onChange={(next) => {
+                        setDbTables(next);
+                        setTableRelations((prev) =>
+                          prev.filter(
+                            (r) =>
+                              next.includes(r.baseTable) &&
+                              r.joins.every((j) => next.includes(j.table))
+                          )
+                        );
+                      }}
                     />
                   </div>
                 )}
 
                 {dbTables.length >= 2 && (
-                  <ProjectTableRelationsEditor
-                    dbTables={dbTables}
-                    relations={tableRelations}
-                    connection={selectedDb}
-                    onChange={setTableRelations}
-                  />
+                  <p className="rounded-lg border border-violet-100 bg-violet-50/50 px-3 py-2 text-[11px] leading-relaxed text-violet-900/80">
+                    Join antar tabel dilakukan di tab <strong>Master Data</strong> (sama seperti join
+                    Google Sheet). Di sini cukup pilih tabel yang dipakai project.
+                  </p>
                 )}
               </div>
             )}

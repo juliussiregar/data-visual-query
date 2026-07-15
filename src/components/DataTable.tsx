@@ -176,7 +176,12 @@ export function DataTable({
   const showPaginationControls = paginationMode === "optional" && !compact;
 
   return (
-    <div className={cn("surface-card overflow-hidden", compact && "!shadow-none !border-slate-100")}>
+    <div
+      className={cn(
+        "surface-card",
+        compact ? "!border-0 !shadow-none bg-transparent" : "overflow-hidden"
+      )}
+    >
       {!compact && (
         <div className="flex flex-col gap-3 border-b border-slate-100 bg-slate-50/50 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -260,20 +265,24 @@ export function DataTable({
         </div>
       )}
 
-      <div className="overflow-x-auto">
+      <div className={cn(!compact && "overflow-x-auto")}>
         <table
           className={cn(
-            "w-full text-left text-sm",
-            fitContainer ? "min-w-0 table-auto" : "min-w-full"
+            "text-left text-sm",
+            // Compact widget: jangan melebar paksa — tabel sempit tetap rapat; lebar → scroll parent
+            fitContainer ? "w-max max-w-full min-w-0 table-auto" : "w-full min-w-full"
           )}
         >
-          <thead>
+          <thead className={compact ? "sticky top-0 z-10" : undefined}>
             <tr className="border-b border-slate-200 bg-white">
               {displayColumns.map((col) => (
                 <th
                   key={col.key}
                   onClick={() => handleSort(col.key)}
-                  className="cursor-pointer whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-400 transition-colors hover:text-slate-900"
+                  className={cn(
+                    "cursor-pointer whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-400 transition-colors hover:text-slate-900",
+                    compact && "bg-white shadow-[inset_0_-1px_0_0_#e2e8f0]"
+                  )}
                 >
                   {col.label}
                   {sortKey === col.key && (

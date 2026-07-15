@@ -28,12 +28,19 @@ export interface MasterColumnDef {
   conceptKind?: ConceptKind;
   /** Kolom ini muncul sebagai filter di overview dashboard */
   filterable?: boolean;
+  /**
+   * true = disembunyikan di UI tabel Master Data saja (data tetap tersimpan).
+   * false/undefined = tampil di tabel.
+   */
+  hiddenInTable?: boolean;
 }
 
 export interface SheetSourceBinding {
-  type: "google_sheet";
-  url: string;
+  type: "google_sheet" | "database";
+  url?: string;
   label?: string;
+  connectionId?: string;
+  relationAlias?: string;
 }
 
 export interface MasterTableRecipe {

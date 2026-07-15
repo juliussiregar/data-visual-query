@@ -53,7 +53,7 @@ function resolveLineage(
       sourceType: "join",
       sourceLabel: "Relational join",
       sourceField: "_join_source",
-      note: "Status baris setelah join",
+      note: "joined = cocok; left_only = hanya kiri; right_only = hanya kanan",
     };
   }
 

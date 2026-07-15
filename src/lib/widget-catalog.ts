@@ -219,3 +219,52 @@ export function createWidgetFromShape(
 
   return base;
 }
+
+/** Switch visual shape while keeping identity, title, source, and shared query fields. */
+export function applyShapeToWidget(
+  widget: WidgetConfig,
+  shapeId: WidgetVisualShape,
+  data: SheetData
+): WidgetConfig {
+  const next = createWidgetFromShape(shapeId, data, widget.order - 1, widget.sourceTable);
+  const prevQ = widget.dataQuery ?? EMPTY_WIDGET_DATA_QUERY;
+  const nextQ = next.dataQuery ?? EMPTY_WIDGET_DATA_QUERY;
+
+  return {
+    ...next,
+    id: widget.id,
+    order: widget.order,
+    visible: widget.visible !== false,
+    title: widget.title?.trim() ? widget.title : next.title,
+    sourceTable: widget.sourceTable ?? next.sourceTable,
+    layoutWidth: widget.layoutWidth ?? next.layoutWidth,
+    gridColSpan: widget.gridColSpan ?? next.gridColSpan,
+    gridRowSpan: widget.gridRowSpan ?? next.gridRowSpan,
+    tablePanelHeightPx: shapeId === "table" ? widget.tablePanelHeightPx : undefined,
+    dataQuery: {
+      ...nextQ,
+      conditions: prevQ.conditions ?? [],
+      groupByKey: prevQ.groupByKey ?? nextQ.groupByKey,
+      measureKey: prevQ.measureKey ?? nextQ.measureKey,
+      aggregation: prevQ.aggregation ?? nextQ.aggregation,
+      limit: shapeId === "table" ? prevQ.limit : nextQ.limit ?? prevQ.limit,
+      displayColumns:
+        shapeId === "table"
+          ? prevQ.displayColumns?.length
+            ? prevQ.displayColumns
+            : nextQ.displayColumns
+          : undefined,
+      tableSummary: shapeId === "table" ? prevQ.tableSummary : undefined,
+      sort: shapeId === "ranking" || shapeId === "table" ? prevQ.sort ?? nextQ.sort : nextQ.sort,
+      visualSql: prevQ.visualSql,
+    },
+    categoryKey: prevQ.groupByKey ?? widget.categoryKey ?? next.categoryKey,
+    valueKey: prevQ.measureKey ?? widget.valueKey ?? next.valueKey,
+    aggregation: prevQ.aggregation ?? widget.aggregation ?? next.aggregation,
+    gaugeConfig: shapeId === "gauge" ? next.gaugeConfig ?? widget.gaugeConfig : undefined,
+    comparisonConfig:
+      shapeId === "comparison" ? next.comparisonConfig ?? widget.comparisonConfig : undefined,
+    thresholdConfig:
+      shapeId === "threshold" ? next.thresholdConfig ?? widget.thresholdConfig : undefined,
+  };
+}

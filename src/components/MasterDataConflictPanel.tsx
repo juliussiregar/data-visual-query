@@ -171,7 +171,8 @@ export function MasterDataConflictPanel({
       </div>
 
       <p className="mt-2 text-xs text-slate-500">
-        Bandingkan master data dengan Google Sheet sumber. Perbedaan ditandai — pilih nilai sumber, manual, atau custom.
+        Bandingkan Master Data dengan sumber (sheet tunggal, join sheet, join database, atau combine).
+        Perbedaan ditandai — pilih nilai sumber, manual, atau custom.
       </p>
 
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}

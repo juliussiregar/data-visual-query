@@ -31,8 +31,12 @@ export function normalizeTableRelations(value: unknown): TableRelation[] {
         const leftKey = typeof row.leftKey === "string" ? row.leftKey.trim() : "";
         const rightKey = typeof row.rightKey === "string" ? row.rightKey.trim() : "";
         if (!table) return null;
-        const joinType = row.joinType === "inner" ? "inner" : "left";
-        return { table, leftKey, rightKey, joinType: joinType as "inner" | "left" };
+        const rawType = typeof row.joinType === "string" ? row.joinType : "left";
+        const joinType: import("@/lib/sql-query-types").SqlJoinType =
+          rawType === "inner" || rawType === "right" || rawType === "full" || rawType === "left"
+            ? rawType
+            : "left";
+        return { table, leftKey, rightKey, joinType };
       })
       .filter((j): j is NonNullable<typeof j> => j !== null);
 
@@ -48,8 +52,20 @@ export function normalizeTableRelations(value: unknown): TableRelation[] {
 
     const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : newRelationId();
     const label = typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : undefined;
+    const outputColumns = Array.isArray(raw.outputColumns)
+      ? raw.outputColumns
+          .filter((c): c is string => typeof c === "string" && c.trim() !== "")
+          .map((c) => c.trim())
+      : undefined;
 
-    out.push({ id, alias, label, baseTable, joins });
+    out.push({
+      id,
+      alias,
+      label,
+      baseTable,
+      joins,
+      ...(outputColumns?.length ? { outputColumns } : {}),
+    });
   }
 
   return out;

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Database, Sparkles, Trash2 } from "lucide-react";
+import { Sparkles, Trash2 } from "lucide-react";
 import type { MasterColumnDef } from "@/lib/remake-types";
 import { describeConcept } from "@/lib/master-bi-concepts";
 import { groupColumnsByLayer, LAYER_META } from "@/lib/master-bi-layers";
@@ -20,27 +20,10 @@ export function MasterDataLayersPanel({
   onAddConcept,
   className,
 }: MasterDataLayersPanelProps) {
-  const { source, transform } = groupColumnsByLayer(columns);
-  if (source.length === 0 && transform.length === 0) return null;
+  const { transform } = groupColumnsByLayer(columns);
 
   return (
     <div className={cn("space-y-3", className)}>
-      <LayerCard icon={Database} layer="source" count={source.length}>
-        <div className="flex flex-wrap gap-1.5">
-          {source.map((col) => (
-            <span
-              key={col.key}
-              className={cn(
-                "inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-medium",
-                LAYER_META.source.badgeClass
-              )}
-            >
-              {col.label}
-            </span>
-          ))}
-        </div>
-      </LayerCard>
-
       <LayerCard
         icon={Sparkles}
         layer="transform"
@@ -103,7 +86,7 @@ function LayerCard({
   action,
   children,
 }: {
-  icon: typeof Database;
+  icon: typeof Sparkles;
   layer: keyof typeof LAYER_META;
   count: number;
   action?: ReactNode;

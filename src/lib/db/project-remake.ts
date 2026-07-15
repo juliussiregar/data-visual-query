@@ -13,6 +13,7 @@ import type {
 } from "@/lib/remake-types";
 import {
   ensureRowIds,
+  preserveColumnUiPrefs,
   sheetDataToMasterImport,
 } from "@/lib/master-table-import";
 import {
@@ -55,15 +56,30 @@ function parseRows(value: unknown): Record<string, string>[] {
 
 function parseSourceBindings(value: unknown): SheetSourceBinding[] {
   if (!Array.isArray(value)) return [];
-  return value
-    .filter(
-      (b): b is SheetSourceBinding =>
-        typeof b === "object" &&
-        b !== null &&
-        (b as SheetSourceBinding).type === "google_sheet" &&
-        typeof (b as SheetSourceBinding).url === "string"
-    )
-    .map((b) => ({ type: "google_sheet", url: b.url.trim(), label: b.label }));
+  const out: SheetSourceBinding[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const b = item as SheetSourceBinding;
+    if (b.type === "google_sheet" && typeof b.url === "string" && b.url.trim()) {
+      out.push({ type: "google_sheet", url: b.url.trim(), label: b.label });
+      continue;
+    }
+    if (
+      b.type === "database" &&
+      typeof b.connectionId === "string" &&
+      b.connectionId.trim() &&
+      typeof b.relationAlias === "string" &&
+      b.relationAlias.trim()
+    ) {
+      out.push({
+        type: "database",
+        connectionId: b.connectionId.trim(),
+        relationAlias: b.relationAlias.trim(),
+        label: b.label,
+      });
+    }
+  }
+  return out;
 }
 
 function buildSourceBindingsFromSheetUrls(urls: string[]): SheetSourceBinding[] {
@@ -118,6 +134,8 @@ function toMasterTable(row: {
     updatedAt: row.updatedAt.toISOString(),
   };
 }
+
+export { toMasterTable };
 
 function toOverview(row: {
   id: string;
@@ -433,6 +451,7 @@ export async function importSheetIntoMasterTable(
   }
 
   const payload = sheetDataToMasterImport(sheetData);
+  const columns = preserveColumnUiPrefs(payload.columns, existing.columns);
   const sheetUrls = sheetData.sourceUrl?.trim() ? [sheetData.sourceUrl.trim()] : [];
 
   const bindings =
@@ -445,7 +464,7 @@ export async function importSheetIntoMasterTable(
       : existing.sourceBindings;
 
   return updateMasterTable(userId, projectId, {
-    columns: payload.columns,
+    columns,
     rows: payload.rows,
     recipe: payload.recipe,
     sourceBindings: bindings,
@@ -467,6 +486,8 @@ export async function composeMasterTableFromSheets(
 
   const { sheetData, recipe } = await composeSheetData(input);
   const payload = sheetDataToMasterImport(sheetData);
+  const existing = await getMasterTable(userId, projectId);
+  const columns = preserveColumnUiPrefs(payload.columns, existing?.columns ?? []);
 
   const bindings = input.urls.map((url, i) => ({
     type: "google_sheet" as const,
@@ -475,10 +496,289 @@ export async function composeMasterTableFromSheets(
   }));
 
   return updateMasterTable(userId, projectId, {
-    columns: payload.columns,
+    columns,
     rows: payload.rows,
     recipe,
     sourceBindings: bindings,
+    syncMeta: {
+      lastSyncedAt: new Date().toISOString(),
+      openConflictCount: 0,
+    },
+  });
+}
+
+const DB_JOIN_MASTER_MAX_ROWS = 5000;
+
+type ProjectRow = {
+  id: string;
+  userId?: string;
+  tableRelations: unknown;
+  activeDbConnectionId: string | null;
+};
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === "string" && v.trim() !== "");
+}
+
+async function loadDbJoinAsSheetData(
+  userId: string,
+  connectionId: string,
+  relation: import("@/lib/sql-query-types").TableRelation
+): Promise<SheetData> {
+  const { getUserDbConnectionConfig } = await import("@/lib/db/user-connections");
+  const { executeSqlQuery } = await import("@/lib/connectors/sql");
+  const { relationToQuerySpec } = await import("@/lib/sql-query-types");
+  const { analyzeSheetData } = await import("@/lib/analyzer");
+  const { sqlSourceLabel, databaseTypeLabel, datasetSourceType } = await import(
+    "@/lib/connectors/sql"
+  );
+
+  const config = await getUserDbConnectionConfig(userId, connectionId);
+  if (!config) throw new Error("Koneksi database tidak ditemukan");
+
+  const rows = await executeSqlQuery(
+    config,
+    relationToQuerySpec(relation),
+    DB_JOIN_MASTER_MAX_ROWS,
+    {
+      includeJoinSource: true,
+      ...(relation.outputColumns?.length
+        ? { outputColumns: relation.outputColumns }
+        : {}),
+    }
+  );
+
+  const sourceUrl = `${sqlSourceLabel(config)}#join:${relation.alias}`;
+  const sheetData = analyzeSheetData(rows, sourceUrl, undefined, {
+    mergeMode: false,
+    joinMode: true,
+  });
+  const dbLabel = databaseTypeLabel(config.type);
+  const label = relation.label ?? relation.alias;
+  if (sheetData.dataset) {
+    sheetData.dataset.sourceType = datasetSourceType(config.type);
+    sheetData.dataset.name = `${label} (${dbLabel} join)`;
+  }
+  return sheetData;
+}
+
+function relationFromDbJoinRecipe(
+  config: Record<string, unknown>,
+  binding?: SheetSourceBinding
+): import("@/lib/sql-query-types").TableRelation | null {
+  const baseTable = asString(config.baseTable);
+  const joinTable = asString(config.joinTable);
+  const leftKey = asString(config.leftKey);
+  const rightKey = asString(config.rightKey);
+  const alias = asString(config.alias) ?? binding?.relationAlias;
+  if (!baseTable || !joinTable || !leftKey || !rightKey || !alias) return null;
+
+  const rawType = asString(config.joinType) ?? "left";
+  const joinType =
+    rawType === "inner" || rawType === "right" || rawType === "full" || rawType === "left"
+      ? rawType
+      : "left";
+
+  return {
+    id: asString(config.relationId) ?? `resync_${alias}`,
+    alias,
+    label: binding?.label,
+    baseTable,
+    joins: [{ table: joinTable, leftKey, rightKey, joinType }],
+    ...(asStringArray(config.outputColumns).length
+      ? { outputColumns: asStringArray(config.outputColumns) }
+      : {}),
+  };
+}
+
+/** Muat ulang SheetData sumber master menurut recipe (import / join / combine). */
+async function reloadMasterSourceSheetData(
+  userId: string,
+  project: ProjectRow,
+  master: MasterTable
+): Promise<SheetData> {
+  const recipe = master.recipe;
+  const kind = recipe?.kind ?? "import";
+  const config = (recipe?.config ?? {}) as Record<string, unknown>;
+
+  if (kind === "combine") {
+    const urls = asStringArray(config.urls);
+    const bindingUrls = master.sourceBindings
+      .filter((b) => b.type === "google_sheet" && b.url)
+      .map((b) => b.url!);
+    const sheetUrls = urls.length >= 2 ? urls : bindingUrls;
+    if (sheetUrls.length < 2) {
+      throw new Error("Recipe combine tidak lengkap — butuh minimal 2 URL sheet");
+    }
+    const urlLabels: Record<string, string> = {};
+    for (const b of master.sourceBindings) {
+      if (b.type === "google_sheet" && b.url && b.label) urlLabels[b.url] = b.label;
+    }
+    const { sheetData } = await composeSheetData({
+      operation: "combine",
+      urls: sheetUrls,
+      urlLabels,
+    });
+    return sheetData;
+  }
+
+  if (kind === "join") {
+    if (asString(config.source) === "database") {
+      const { normalizeTableRelations, isRelationExecutable } = await import(
+        "@/lib/table-relations"
+      );
+      const binding = master.sourceBindings.find((b) => b.type === "database");
+      const connectionId =
+        asString(config.connectionId) ??
+        binding?.connectionId ??
+        project.activeDbConnectionId ??
+        undefined;
+      if (!connectionId) {
+        throw new Error("Koneksi database untuk join tidak ditemukan pada recipe");
+      }
+
+      const alias = asString(config.alias) ?? binding?.relationAlias;
+      const liveRelations = normalizeTableRelations(project.tableRelations);
+      const relation =
+        (alias ? liveRelations.find((r) => r.alias === alias) : undefined) ??
+        relationFromDbJoinRecipe(config, binding) ??
+        null;
+
+      if (!relation || !isRelationExecutable(relation)) {
+        throw new Error(
+          "Recipe join database tidak lengkap — lengkapi relasi (tabel + kunci) lalu materialize ulang"
+        );
+      }
+
+      return loadDbJoinAsSheetData(userId, connectionId, relation);
+    }
+
+    const leftUrl = asString(config.leftUrl);
+    const rightUrl = asString(config.rightUrl);
+    const leftKey = asString(config.leftKey);
+    const rightKey = asString(config.rightKey);
+    const joinTypeRaw = asString(config.joinType) ?? "left";
+    if (!leftUrl || !rightUrl || !leftKey || !rightKey) {
+      throw new Error("Recipe join sheet tidak lengkap — leftUrl/rightUrl/kunci wajib ada");
+    }
+    const joinType =
+      joinTypeRaw === "inner" ||
+      joinTypeRaw === "right" ||
+      joinTypeRaw === "full" ||
+      joinTypeRaw === "left"
+        ? joinTypeRaw
+        : "left";
+    const outputColumns = asStringArray(config.outputColumns);
+    const urlLabels: Record<string, string> = {};
+    for (const b of master.sourceBindings) {
+      if (b.type === "google_sheet" && b.url && b.label) urlLabels[b.url] = b.label;
+    }
+    const { sheetData } = await composeSheetData({
+      operation: "join",
+      urls: [leftUrl, rightUrl],
+      urlLabels,
+      join: {
+        leftUrl,
+        rightUrl,
+        leftKey,
+        rightKey,
+        joinType,
+        ...(outputColumns.length ? { outputColumns } : {}),
+      },
+    });
+    return sheetData;
+  }
+
+  const sourceUrl = master.sourceBindings.find((b) => b.type === "google_sheet")?.url;
+  if (!sourceUrl) {
+    throw new Error("Tidak ada sumber sheet terikat untuk re-sync");
+  }
+  const label = master.sourceBindings.find((b) => b.url === sourceUrl)?.label;
+  return loadSheetDataset(sourceUrl, label);
+}
+
+/** Materialize SQL table relation → Master Data (snapshot), dengan `_join_source`. */
+export async function composeMasterTableFromDbRelation(
+  userId: string,
+  projectId: string,
+  input: {
+    relationId?: string;
+    relationAlias?: string;
+    /** Relasi inline (belum sempat disimpan ke project). */
+    relation?: import("@/lib/sql-query-types").TableRelation;
+    connectionId?: string;
+  }
+): Promise<MasterTable | null> {
+  await ensureProjectRemake(userId, projectId);
+
+  const project = await getPrisma().project.findFirst({
+    where: { id: projectId, userId },
+  });
+  if (!project) return null;
+
+  const { normalizeTableRelations, isRelationExecutable } = await import(
+    "@/lib/table-relations"
+  );
+
+  let relation = input.relation ? normalizeTableRelations([input.relation])[0] : undefined;
+  if (!relation) {
+    const relations = normalizeTableRelations(project.tableRelations);
+    relation = relations.find(
+      (r) =>
+        (input.relationId && r.id === input.relationId) ||
+        (input.relationAlias && r.alias === input.relationAlias)
+    );
+  }
+  if (!relation || !isRelationExecutable(relation)) {
+    throw new Error("Relasi join tidak ditemukan atau belum lengkap (kunci wajib diisi)");
+  }
+
+  const connectionId =
+    (typeof input.connectionId === "string" && input.connectionId.trim()) ||
+    project.activeDbConnectionId;
+  if (!connectionId) {
+    throw new Error("Project belum punya koneksi database aktif");
+  }
+
+  const sheetData = await loadDbJoinAsSheetData(userId, connectionId, relation);
+  const payload = sheetDataToMasterImport(sheetData);
+  const existing = await getMasterTable(userId, projectId);
+  const columns = preserveColumnUiPrefs(payload.columns, existing?.columns ?? []);
+  const join = relation.joins[0];
+  const label = relation.label ?? relation.alias;
+
+  return updateMasterTable(userId, projectId, {
+    columns,
+    rows: payload.rows,
+    recipe: {
+      kind: "join",
+      config: {
+        source: "database",
+        connectionId,
+        alias: relation.alias,
+        baseTable: relation.baseTable,
+        leftKey: join?.leftKey,
+        rightKey: join?.rightKey,
+        joinType: join?.joinType ?? "left",
+        joinTable: join?.table,
+        ...(relation.outputColumns?.length
+          ? { outputColumns: relation.outputColumns }
+          : {}),
+      },
+    },
+    sourceBindings: [
+      {
+        type: "database",
+        connectionId,
+        relationAlias: relation.alias,
+        label,
+      },
+    ],
     syncMeta: {
       lastSyncedAt: new Date().toISOString(),
       openConflictCount: 0,
@@ -534,7 +834,7 @@ export interface ResyncResult {
   newColumnKeys: string[];
 }
 
-/** Re-sync dari sheet sumber pertama (recipe import / binding tunggal). */
+/** Re-sync master dari sumber sesuai recipe (import / join sheet / join DB / combine). */
 export async function resyncMasterTableFromSource(
   userId: string,
   projectId: string
@@ -546,26 +846,12 @@ export async function resyncMasterTableFromSource(
   if (!project?.masterTable) return null;
 
   const master = toMasterTable(project.masterTable);
-  const sourceUrl = master.sourceBindings[0]?.url;
-  if (!sourceUrl) {
-    throw new Error("Tidak ada sumber sheet terikat untuk re-sync");
-  }
-
-  if (master.recipe?.kind === "join" || master.recipe?.kind === "combine") {
-    throw new Error(
-      "Re-sync otomatis belum didukung untuk hasil join/combine — impor ulang dari sheet tunggal dulu"
-    );
-  }
-
-  const sheetData = await loadSheetDataset(
-    sourceUrl,
-    master.sourceBindings[0]?.label
-  );
+  const sheetData = await reloadMasterSourceSheetData(userId, project, master);
   const plan = planResyncFromSheet(master.columns, master.rows, sheetData);
   if (plan.missingSourceColumnKeys.length > 0) {
     throw new Error(
-      `Schema conflict: kolom hilang di spreadsheet sumber (${plan.missingSourceColumnKeys.join(", ")}). ` +
-        "Perbaiki di spreadsheet asli atau hapus kolom bermasalah dari master data."
+      `Schema conflict: kolom hilang di sumber (${plan.missingSourceColumnKeys.join(", ")}). ` +
+        "Perbaiki di sumber asli atau hapus kolom bermasalah dari master data."
     );
   }
 
@@ -591,7 +877,9 @@ export async function resyncMasterTableFromSource(
       where: { id: master.id },
       data: {
         columnsJson: plan.columns as unknown as Prisma.InputJsonValue,
-        rowsJson: ensureRowIds(recomputeDerivedColumns(plan.columns, plan.rows)) as unknown as Prisma.InputJsonValue,
+        rowsJson: ensureRowIds(
+          recomputeDerivedColumns(plan.columns, plan.rows)
+        ) as unknown as Prisma.InputJsonValue,
         syncMetaJson: {
           lastSyncedAt: new Date().toISOString(),
           openConflictCount: plan.conflicts.length,
