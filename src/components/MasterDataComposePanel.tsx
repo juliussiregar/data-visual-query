@@ -15,11 +15,25 @@ const JOIN_TYPE_LABELS: Record<JoinType, string> = {
   full: "Full outer — semua dari kedua sisi",
 };
 
+const JOIN_TYPE_HELP: Record<JoinType, string> = {
+  inner: "Hanya baris yang kuncinya cocok di kedua sheet. Hasil _join_source = joined.",
+  left: "Semua baris sheet kiri tetap ada. Cocok → joined; tidak cocok → left_only (kolom kanan kosong).",
+  right: "Semua baris sheet kanan tetap ada. Cocok → joined; tidak cocok → right_only (kolom kiri kosong).",
+  full: "Semua baris dari kedua sheet. Cocok → joined; hanya kiri → left_only; hanya kanan → right_only.",
+};
+
 interface MasterDataComposePanelProps {
   projectId: string;
   sheetUrls: string[];
   sheetLabels?: Record<string, string>;
   onComposed: () => void;
+}
+
+interface OutputColumnOption {
+  key: string;
+  label: string;
+  side: "left" | "right" | "both";
+  required?: boolean;
 }
 
 async function fetchSheetPreview(url: string): Promise<SheetData | null> {
@@ -59,6 +73,7 @@ export function MasterDataComposePanel({
   const [leftKey, setLeftKey] = useState("");
   const [rightKey, setRightKey] = useState("");
   const [joinType, setJoinType] = useState<JoinType>("left");
+  const [outputColumns, setOutputColumns] = useState<string[]>([]);
   const [combineUrls, setCombineUrls] = useState<string[]>(sheetUrls);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -70,6 +85,40 @@ export function MasterDataComposePanel({
     if (!leftPreview || !rightPreview) return [];
     return suggestJoinColumnPairs(leftPreview, rightPreview);
   }, [leftPreview, rightPreview]);
+
+  const outputColumnOptions = useMemo((): OutputColumnOption[] => {
+    if (!leftPreview || !rightPreview) return [];
+    const rightKeys = new Set(rightPreview.columns.map((c) => c.key));
+    const byKey = new Map<string, OutputColumnOption>();
+
+    for (const col of leftPreview.columns) {
+      byKey.set(col.key, {
+        key: col.key,
+        label: col.label || col.key,
+        side: rightKeys.has(col.key) ? "both" : "left",
+        required: col.key === leftKey || col.key === rightKey,
+      });
+    }
+    for (const col of rightPreview.columns) {
+      const existing = byKey.get(col.key);
+      if (existing) {
+        existing.side = "both";
+        existing.required = existing.required || col.key === leftKey || col.key === rightKey;
+        continue;
+      }
+      byKey.set(col.key, {
+        key: col.key,
+        label: col.label || col.key,
+        side: "right",
+        required: col.key === rightKey || col.key === leftKey,
+      });
+    }
+
+    return [...byKey.values()].sort((a, b) => {
+      if (a.required !== b.required) return a.required ? -1 : 1;
+      return a.label.localeCompare(b.label, "id");
+    });
+  }, [leftPreview, rightPreview, leftKey, rightKey]);
 
   const loadPreviews = useCallback(async () => {
     if (!leftUrl || !rightUrl) return;
@@ -88,6 +137,12 @@ export function MasterDataComposePanel({
         setLeftKey(pairs[0].leftKey);
         setRightKey(pairs[0].rightKey);
       }
+      const allKeys = [
+        ...new Set([...left.columns.map((c) => c.key), ...right.columns.map((c) => c.key)]),
+      ];
+      setOutputColumns(allKeys);
+    } else {
+      setOutputColumns([]);
     }
   }, [leftUrl, rightUrl]);
 
@@ -100,6 +155,34 @@ export function MasterDataComposePanel({
   useEffect(() => {
     setCombineUrls(sheetUrls);
   }, [sheetUrls]);
+
+  useEffect(() => {
+    if (!leftKey && !rightKey) return;
+    setOutputColumns((prev) => {
+      const next = new Set(prev);
+      if (leftKey) next.add(leftKey);
+      if (rightKey) next.add(rightKey);
+      return [...next];
+    });
+  }, [leftKey, rightKey]);
+
+  const toggleOutputColumn = (key: string, required?: boolean) => {
+    if (required) return;
+    setOutputColumns((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const selectAllOutputColumns = () => {
+    setOutputColumns(outputColumnOptions.map((o) => o.key));
+  };
+
+  const selectRequiredOutputColumns = () => {
+    const keys = new Set<string>();
+    if (leftKey) keys.add(leftKey);
+    if (rightKey) keys.add(rightKey);
+    setOutputColumns([...keys]);
+  };
 
   const handleCompose = async () => {
     setError(null);
@@ -118,11 +201,24 @@ export function MasterDataComposePanel({
         if (!leftKey || !rightKey) {
           throw new Error("Pilih kolom kunci join");
         }
+        if (outputColumns.length === 0) {
+          throw new Error("Pilih minimal satu kolom output");
+        }
+        const selected = new Set(outputColumns);
+        if (leftKey) selected.add(leftKey);
+        if (rightKey) selected.add(rightKey);
         input = {
           operation: "join",
           urls: [leftUrl, rightUrl],
           urlLabels: sheetLabels,
-          join: { leftUrl, rightUrl, leftKey, rightKey, joinType },
+          join: {
+            leftUrl,
+            rightUrl,
+            leftKey,
+            rightKey,
+            joinType,
+            outputColumns: [...selected],
+          },
         };
       }
 
@@ -146,6 +242,12 @@ export function MasterDataComposePanel({
 
   return (
     <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4">
+      <div className="mb-3">
+        <p className="text-xs font-semibold text-slate-800">Join data</p>
+        <p className="text-[11px] text-slate-500">
+          Gabungkan dua Google Sheet menjadi Master Data — alur sama dengan join tabel database.
+        </p>
+      </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -250,7 +352,33 @@ export function MasterDataComposePanel({
                 </option>
               ))}
             </select>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+              {JOIN_TYPE_HELP[joinType]}
+            </p>
           </label>
+          <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2.5">
+            <p className="text-[11px] font-semibold text-slate-700">
+              Kolom <code className="rounded bg-white px-1 py-0.5 text-[10px]">_join_source</code> di hasil
+            </p>
+            <ul className="mt-1.5 space-y-1 text-[11px] text-slate-600">
+              <li>
+                <span className="font-medium text-emerald-700">joined</span> — kunci cocok; data kiri + kanan digabung
+              </li>
+              {(joinType === "left" || joinType === "full") && (
+                <li>
+                  <span className="font-medium text-amber-700">left_only</span> — ada di sheet kiri, tidak ada match di kanan
+                </li>
+              )}
+              {(joinType === "right" || joinType === "full") && (
+                <li>
+                  <span className="font-medium text-sky-700">right_only</span> — ada di sheet kanan, tidak ada match di kiri
+                </li>
+              )}
+              {joinType === "inner" && (
+                <li className="text-slate-500">Inner join hanya menyimpan baris <span className="font-medium text-emerald-700">joined</span>.</li>
+              )}
+            </ul>
+          </div>
           {joinPairs.length > 0 && (
             <div className="sm:col-span-2">
               <p className="mb-1 text-xs text-slate-500">Saran kolom:</p>
@@ -268,6 +396,63 @@ export function MasterDataComposePanel({
                     {p.label}
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {outputColumnOptions.length > 0 && (
+            <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-white p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-slate-800">Kolom output ke Master Data</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Kolom kunci join selalu ikut tersimpan.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={selectAllOutputColumns}
+                    className="rounded-md bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-white"
+                  >
+                    Semua
+                  </button>
+                  <button
+                    type="button"
+                    onClick={selectRequiredOutputColumns}
+                    className="rounded-md bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-white"
+                  >
+                    Hanya kunci
+                  </button>
+                  <span className="rounded-full bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700">
+                    {outputColumns.length} dipilih · + _join_source
+                  </span>
+                </div>
+              </div>
+              <div className="grid max-h-48 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                {outputColumnOptions.map((opt) => {
+                  const checked = outputColumns.includes(opt.key) || Boolean(opt.required);
+                  return (
+                    <label
+                      key={opt.key}
+                      className={cn(
+                        "flex items-center gap-2 rounded-md px-2 py-1.5 text-xs",
+                        opt.required ? "bg-indigo-50/70 text-indigo-900" : "text-slate-700 hover:bg-slate-50"
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={opt.required}
+                        onChange={() => toggleOutputColumn(opt.key, opt.required)}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{opt.label}</span>
+                      <span className="shrink-0 text-[10px] uppercase tracking-wide text-slate-400">
+                        {opt.side === "both" ? "L+R" : opt.side === "left" ? "L" : "R"}
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             </div>
           )}

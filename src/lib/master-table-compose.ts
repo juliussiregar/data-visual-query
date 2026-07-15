@@ -11,6 +11,8 @@ export interface MasterComposeJoinInput {
   leftKey: string;
   rightKey: string;
   joinType: JoinType;
+  /** Columns to keep in the joined master table (keys always included). */
+  outputColumns?: string[];
 }
 
 export interface MasterComposeInput {
@@ -62,6 +64,7 @@ export async function composeSheetData(input: MasterComposeInput): Promise<{
     leftKey: join.leftKey,
     rightKey: join.rightKey,
     joinType: join.joinType,
+    outputColumns: join.outputColumns,
   });
 
   return {
@@ -74,6 +77,7 @@ export async function composeSheetData(input: MasterComposeInput): Promise<{
         leftKey: join.leftKey,
         rightKey: join.rightKey,
         joinType: join.joinType,
+        ...(join.outputColumns?.length ? { outputColumns: join.outputColumns } : {}),
       },
     },
   };

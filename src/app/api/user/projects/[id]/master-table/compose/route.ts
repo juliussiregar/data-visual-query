@@ -36,12 +36,16 @@ function parseComposeBody(body: unknown): MasterComposeInput | null {
     if (typeof j.leftUrl !== "string" || typeof j.rightUrl !== "string") return null;
     if (typeof j.leftKey !== "string" || typeof j.rightKey !== "string") return null;
     if (typeof joinType !== "string" || !JOIN_TYPES.has(joinType as JoinType)) return null;
+    const outputColumns = Array.isArray(j.outputColumns)
+      ? j.outputColumns.filter((c): c is string => typeof c === "string" && c.trim() !== "")
+      : undefined;
     input.join = {
       leftUrl: j.leftUrl,
       rightUrl: j.rightUrl,
       leftKey: j.leftKey,
       rightKey: j.rightKey,
       joinType: joinType as JoinType,
+      ...(outputColumns?.length ? { outputColumns } : {}),
     };
   }
 

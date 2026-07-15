@@ -111,7 +111,8 @@ Tab Analyze lama (Charts, Data, Explore terpisah) **dihapus** — kapabilitasnya
 | **Gauge** | Konsep gauge; **banyak pilihan mode** (min/max, target %, range, dll.) |
 | **Chart komparasi** | **Sangat dinamis** — user pilih kolom; dukung bar side-by-side, multi-series line, tabel perbandingan, dll. |
 | **Threshold** | **Semua operator** (`>`, `<`, `>=`, `<=`, `=`, `!=`, `between`, % perubahan, dll.); konfigurasi saat buat widget; opsional on/off per widget |
-| **Notifikasi** | WhatsApp via API (nanti); penerima **TBD** |
+| **Notifikasi** | WhatsApp via Simple WhatsApp API; nomor per widget threshold |
+
 
 ---
 
@@ -173,7 +174,10 @@ Tab Analyze lama (Charts, Data, Explore terpisah) **dihapus** — kapabilitasnya
 - [ ] View / edit per user; viewer read-only master data
 
 ### Fase 6 — Notifikasi
-- [ ] Integrasi API WhatsApp (setelah disediakan user)
+- [x] Integrasi API WhatsApp (gateway `WHATSAPP_API_BASE_URL` → `POST /whatsapp/send-message`)
+- [x] Toggle + nomor di widget Threshold
+- [x] Worker interval server-side (default 5 menit via `instrumentation.ts` + `POST /api/cron/threshold-alerts`)
+- [x] Dedupe rising-edge (`alert_fingerprints`, default 24 jam)
 
 ---
 
@@ -200,7 +204,7 @@ Tab Analyze lama (Charts, Data, Explore terpisah) **dihapus** — kapabilitasnya
 | 17 | Sidebar hide | Toggle + auto full view + preferensi user |
 | 18 | Migrasi | Otomatis |
 | 19 | Prioritas | **Konsep dasar dulu**, general-purpose semua use case |
-| 20 | WhatsApp | TBD |
+| 20 | WhatsApp | Gateway Simple WhatsApp API (`WHATSAPP_API_BASE_URL`, default `http://103.127.96.127:3001`) — `POST /whatsapp/send-message` |
 | 21 | Re-sync konflik (T1) | **Tandai konflik** + **fitur perbaikan** (sumber / manual / custom; bulk actions) |
 | 22 | Co-owner (T2) | Hak **sama owner**, kecuali **tidak bisa hapus owner lain** |
 | 23 | Example Chart apply (T3) | **Copy konfigurasi** saja — user yang paste/buat widget sendiri |

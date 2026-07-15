@@ -34,7 +34,8 @@ async function executeSqlRead(
 async function loadSqlJoin(
   config: SqlConnectionConfig,
   spec: SqlJoinQuerySpec,
-  maxRows = MAX_ROWS
+  maxRows = MAX_ROWS,
+  options?: { includeJoinSource?: boolean; outputColumns?: string[] }
 ): Promise<Record<string, string>[]> {
   const defaultSchema = config.schema ?? defaultSchemaForType(config.type, config.database);
   const tables = [spec.baseTable, ...spec.joins.map((j) => j.table)];
@@ -49,7 +50,11 @@ async function loadSqlJoin(
     defaultSchema,
     spec,
     columnsByTable,
-    maxRows
+    maxRows,
+    {
+      includeJoinSource: options?.includeJoinSource !== false,
+      outputColumns: options?.outputColumns,
+    }
   );
   return executeSqlRead(config, sql, params);
 }
@@ -58,10 +63,11 @@ async function loadSqlJoin(
 export async function executeSqlQuery(
   config: SqlConnectionConfig,
   spec: SqlQuerySpec,
-  maxRows = MAX_ROWS
+  maxRows = MAX_ROWS,
+  options?: { includeJoinSource?: boolean; outputColumns?: string[] }
 ): Promise<Record<string, string>[]> {
   if (isSqlJoinQuerySpec(spec)) {
-    return loadSqlJoin(config, spec, maxRows);
+    return loadSqlJoin(config, spec, maxRows, options);
   }
   if (spec.kind === "raw") {
     throw new Error("Custom SQL belum didukung (Opsi C)");

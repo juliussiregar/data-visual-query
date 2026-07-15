@@ -3,7 +3,7 @@
 import type { ViewId } from "@/lib/types";
 import type { UserRole } from "@/lib/auth";
 import { NAV_SECTIONS, navItemsForRole, type NavItem } from "@/lib/nav-config";
-import { Lock } from "lucide-react";
+import { Lock, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface SidebarProps {
@@ -16,6 +16,8 @@ interface SidebarProps {
   footer?: React.ReactNode;
   /** Overview nav (dropdown) di dalam section Dashboard */
   dashboardOverviewNav?: React.ReactNode;
+  /** Tampilkan header drawer (mobile) dengan tombol tutup */
+  onClose?: () => void;
   className?: string;
 }
 
@@ -28,6 +30,7 @@ export function Sidebar({
   role,
   footer,
   dashboardOverviewNav,
+  onClose,
   className,
 }: SidebarProps) {
   const sections = navItemsForRole(role);
@@ -47,6 +50,19 @@ export function Sidebar({
         className
       )}
     >
+      {onClose && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-3 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+          <p className="text-sm font-semibold text-slate-900">Navigasi</p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            aria-label="Tutup navigasi"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      )}
       <nav className="flex-1 overflow-y-auto p-3 pt-4">
         {sections.map((section) => (
           <div key={section.id} className="mb-5 last:mb-0">
@@ -107,7 +123,7 @@ export function Sidebar({
         )}
       </nav>
 
-      <div className="border-t border-slate-200/80 px-4 py-3">
+      <div className="shrink-0 border-t border-slate-200/80 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {hasData ? (
           <div className="text-[11px] text-slate-500">
             <span className="font-medium text-slate-700">

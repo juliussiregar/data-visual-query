@@ -1,5 +1,5 @@
-/** Join type for SQL relations (Option B). */
-export type SqlJoinType = "inner" | "left";
+/** Join type for SQL relations — selaras dengan sheet join. */
+export type SqlJoinType = "inner" | "left" | "right" | "full";
 
 export interface SqlJoinClause {
   table: string;
@@ -34,6 +34,11 @@ export interface TableRelation {
   label?: string;
   baseTable: string;
   joins: SqlJoinClause[];
+  /**
+   * Kolom output ke Master Data / dataset (alias hasil join: `tabel__kolom`).
+   * Kosong/undefined = semua kolom. `_join_source` + kunci join selalu ikut.
+   */
+  outputColumns?: string[];
 }
 
 export function isSqlJoinQuerySpec(spec: SqlQuerySpec): spec is SqlJoinQuerySpec {

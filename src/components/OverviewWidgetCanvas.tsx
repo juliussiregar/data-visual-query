@@ -346,10 +346,12 @@ export function OverviewWidgetCanvas({
     queuePointer(clientX, clientY);
   };
 
-  const isDragTarget = (target: EventTarget | null) => {
+  const isExcludedPointerTarget = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement)) return false;
     return Boolean(
-      target.closest(".overview-canvas__resize-edge, .overview-canvas__edit-btn")
+      target.closest(
+        ".overview-canvas__resize-edge, .overview-canvas__edit-btn, .table-widget-resize-handle, button, a, input, select, textarea"
+      )
     );
   };
 
@@ -359,7 +361,8 @@ export function OverviewWidgetCanvas({
     e: React.PointerEvent
   ) => {
     if (!editMode || !canEdit || interaction) return;
-    if (isDragTarget(e.target)) return;
+    if (isExcludedPointerTarget(e.target)) return;
+
     e.preventDefault();
     e.stopPropagation();
     onSelect(widgetId);

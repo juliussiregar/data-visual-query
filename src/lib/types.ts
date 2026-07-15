@@ -409,6 +409,23 @@ export interface ThresholdWidgetConfig {
   periodKey?: string;
   alertLabel?: string;
   showCurrentValue?: boolean;
+  /** Show in-app alert panel / toast when breached (default true). */
+  notifyInApp?: boolean;
+  /** Kirim WhatsApp via gateway saat terlampaui (default false). */
+  notifyWhatsApp?: boolean;
+  /** Nomor tujuan, pisah koma/spasi — format 08… atau 62… */
+  whatsappPhones?: string;
+  /**
+   * Jeda minimum (menit) antar kirim WhatsApp.
+   * Dipakai saat mode `repeat`, atau sebagai rate-limit bila nilai berubah.
+   * Default di kode: 60 menit bila field kosong (widget lama).
+   */
+  whatsappCooldownMinutes?: number;
+  /**
+   * `on_change` (default) — kirim saat baru terpicu / nilai berubah; diam kalau data sama.
+   * `repeat` — ulangi tiap cooldown selama ambang masih terlampaui.
+   */
+  whatsappNotifyMode?: "on_change" | "repeat";
 }
 
 export type WidgetVisualShape =

@@ -15,6 +15,14 @@ import type { SheetData, ViewId, DashboardLayout, DashboardAction, DataScope, Wi
 import { applyWidgetProposal, cloneLayout } from "@/lib/widget-proposal";
 import { reanalyze, type Filters } from "@/lib/filters";
 import { computeDataAlerts } from "@/lib/alerts";
+import { pruneFiltersToFilterableColumns } from "@/lib/master-table-filters";
+import { filterDbDatasets } from "@/lib/db-table-datasets";
+import { parseSheetUrl } from "@/lib/sheets";
+import {
+  collectTriggeredThresholdWidgets,
+  recordNewThresholdBreaches,
+  thresholdBreachesToDataAlerts,
+} from "@/lib/threshold-alerts";
 import { findColumnKey, applyLayoutActions } from "@/lib/chat-actions";
 import { DataViewPanel } from "./DataViewPanel";
 import { ActiveFiltersBar } from "./ActiveFiltersBar";
@@ -374,6 +382,9 @@ export function DashboardApp() {
       setError(null);
       setLastUrl(unique[0]);
       setSheetUrls(unique);
+      setActiveProject((prev) =>
+        prev ? { ...prev, sheetUrls: unique, mergeMode: merge || unique.length > 1 } : prev
+      );
       if (!preserveScope) {
         setFilters({});
         setDrillFilter(null);
@@ -411,8 +422,19 @@ export function DashboardApp() {
         );
 
         const project = activeProjectRef.current;
-        if (project?.id && json.rows?.length) {
-          void syncMasterTableFromSheet(project.id, json);
+        if (project?.id) {
+          const mergeMode = merge || unique.length > 1;
+          const saved = await updateProject(project.id, {
+            sheetUrls: unique,
+            mergeMode,
+          });
+          if (saved) {
+            setActiveProject(saved);
+            setProjects((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+          }
+          if (json.rows?.length) {
+            void syncMasterTableFromSheet(project.id, json);
+          }
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Terjadi kesalahan");
@@ -503,10 +525,35 @@ export function DashboardApp() {
 
   const handleAddSheetToMerge = useCallback(
     (url: string) => {
-      const next = [...new Set([...sheetUrls, url])];
+      const trimmed = url.trim();
+      if (!trimmed) return;
+      if (sheetUrls.some((u) => u.trim() === trimmed)) {
+        toast("Sheet ini sudah ada di daftar", "info");
+        return;
+      }
+      // Same spreadsheet + same gid (or both missing gid) would collapse to one source
+      const nextParsed = parseSheetUrl(trimmed);
+      if (nextParsed) {
+        const clash = sheetUrls.find((u) => {
+          const p = parseSheetUrl(u);
+          return (
+            p &&
+            p.spreadsheetId === nextParsed.spreadsheetId &&
+            p.gid === nextParsed.gid
+          );
+        });
+        if (clash) {
+          toast(
+            "Tab yang sama sudah dipakai. Buka tab lain di Google Sheets lalu salin URL address bar (harus ada ?gid=… berbeda).",
+            "error"
+          );
+          return;
+        }
+      }
+      const next = [...sheetUrls, trimmed];
       void loadSheets(next, true);
     },
-    [sheetUrls, loadSheets]
+    [sheetUrls, loadSheets, toast]
   );
 
   const handleRemoveSheetFromMerge = useCallback(
@@ -877,16 +924,12 @@ export function DashboardApp() {
   const useRemakeOverview = Boolean(remakeEnabled && activeOverviewId);
 
   useEffect(() => {
-    if (
-      !activeProject?.id ||
-      projectSourceType(activeProject) !== "sheet" ||
-      !remakeEnabled ||
-      overviewBuilderOpen
-    ) {
+    if (!activeProject?.id || !remakeEnabled || overviewBuilderOpen) {
       setAutoSyncRunning(false);
       setAutoSyncConflict(null);
       return;
     }
+    // Sheet & DB: re-sync mengikuti recipe (import / join / combine)
     const timer = setInterval(() => {
       if (autoSyncLockRef.current) return;
       autoSyncLockRef.current = true;
@@ -1062,6 +1105,15 @@ export function DashboardApp() {
   const handleOverviewFiltersChange = useCallback((next: OverviewFilters) => {
     setOverviewFilters(next);
   }, []);
+
+  useEffect(() => {
+    const cols = remakeState?.masterTable?.columns;
+    if (!cols?.length) return;
+    setOverviewFilters((prev) => {
+      const pruned = pruneFiltersToFilterableColumns(prev, cols);
+      return JSON.stringify(pruned) === JSON.stringify(prev) ? prev : pruned;
+    });
+  }, [remakeState?.masterTable?.columns]);
 
   useEffect(() => {
     if (!useRemakeOverview || !activeProject?.id || !activeOverviewId) return;
@@ -1290,6 +1342,14 @@ export function DashboardApp() {
 
   const viewData = enrichedDisplayData ?? displayData;
 
+  /** Dataset per-tabel ikut filter overview (widget sourceTable sebelumnya bypass filter). */
+  const overviewScopedDbDatasets = useMemo(() => {
+    if (!isDashboardView) return dbDatasets;
+    return filterDbDatasets(dbDatasets, overviewFilters, (data, applicable) =>
+      reanalyze(data, applicable)
+    );
+  }, [dbDatasets, overviewFilters, isDashboardView]);
+
   const removeFilter = useCallback(
     (columnKey: string) => {
       if (isDashboardView) {
@@ -1338,6 +1398,52 @@ export function DashboardApp() {
     if (!sheetData || !displayData) return [];
     return computeDataAlerts(sheetData, displayData, filters, null, scopedRowCount);
   }, [sheetData, displayData, filters, scopedRowCount]);
+
+  const thresholdAlerts = useMemo(() => {
+    if (!displayData || !layout) return [];
+    const triggered = collectTriggeredThresholdWidgets(layout, displayData);
+    return thresholdBreachesToDataAlerts(triggered);
+  }, [displayData, layout]);
+
+  const combinedAlerts = useMemo(
+    () => [...thresholdAlerts, ...dataAlerts],
+    [thresholdAlerts, dataAlerts]
+  );
+
+  useEffect(() => {
+    if (!activeProject?.id || !displayData || !layout) return;
+    const triggered = collectTriggeredThresholdWidgets(layout, displayData);
+    const fresh = recordNewThresholdBreaches(
+      activeProject.id,
+      activeOverviewId,
+      triggered
+    );
+    if (fresh.length === 0) return;
+
+    // In-app toast + WhatsApp (dedupe server-side via /api/alerts/threshold-notify).
+    for (const breach of fresh) {
+      const wantInApp = breach.widget.thresholdConfig?.notifyInApp !== false;
+      if (wantInApp) {
+        toast(
+          `Alert: ${breach.label}${breach.currentValue ? ` (${breach.currentValue})` : ""}`,
+          "error"
+        );
+      }
+      if (breach.widget.thresholdConfig?.notifyWhatsApp && activeOverviewId) {
+        void fetch("/api/alerts/threshold-notify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: activeProject.id,
+            overviewId: activeOverviewId,
+            widgetId: breach.widget.id,
+          }),
+        }).catch(() => {
+          /* worker backup tiap 5 menit */
+        });
+      }
+    }
+  }, [activeProject?.id, activeOverviewId, displayData, layout, toast]);
 
   const handleSaveMetric = useCallback(
     (metric: SavedMetric) => {
@@ -1653,9 +1759,24 @@ export function DashboardApp() {
         <MasterDataPanel
           projectId={activeProject.id}
           projectName={activeProject.name}
-          sheetUrls={activeProject.sheetUrls}
+          sheetUrls={
+            sheetUrls.length > 0 ? sheetUrls : activeProject.sheetUrls
+          }
           sheetLabels={(sheetData as { sheetLabels?: Record<string, string> } | null)?.sheetLabels}
           sheetData={sheetData}
+          activeDbTables={activeDbTables}
+          activeDbConnectionId={activeProject.activeDbConnectionId}
+          tableRelations={activeProject.tableRelations}
+          onTableRelationsChange={(relations) => {
+            setActiveProject((prev) =>
+              prev && prev.id === activeProject.id ? { ...prev, tableRelations: relations } : prev
+            );
+            setProjects((prev) =>
+              prev.map((p) =>
+                p.id === activeProject.id ? { ...p, tableRelations: relations } : p
+              )
+            );
+          }}
           fullView={masterDataFullView}
           onToggleFullView={() => setMasterDataFullView((prev) => !prev)}
           onMasterChange={(master) => {
@@ -1695,7 +1816,7 @@ export function DashboardApp() {
           <OverviewDashboard
             data={displayData ?? dashboardBaseData}
             derivedFields={displayData ? [] : (activeProject?.derivedFields ?? [])}
-            dbDatasets={dbDatasets}
+            dbDatasets={overviewScopedDbDatasets}
             activeDbTables={activeDbTables}
             tableRelations={activeProject?.tableRelations}
             layout={layout}
@@ -1830,7 +1951,7 @@ export function DashboardApp() {
     ? sheetData.dataset.name.split(" · ").slice(1).join(" · ")
     : sheetData?.dataset?.name ?? "";
   const autoSyncStatusLabel =
-    activeProject && projectSourceType(activeProject) === "sheet" && remakeEnabled
+    activeProject && remakeEnabled
       ? autoSyncConflict
         ? "Sync conflict"
         : autoSyncRunning
@@ -1908,11 +2029,12 @@ export function DashboardApp() {
     <div className={cn("page-shell", sheetData && "page-shell--dashboard")}>
       {showAppShell && (
         <header className="layer-header sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 shadow-sm backdrop-blur-md">
-          <div className="flex items-center justify-between gap-4 px-4 py-2.5 sm:px-5">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex items-center gap-2 px-3 py-2 sm:gap-4 sm:px-5 sm:py-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
               <button
                 onClick={() => setMobileNav(!mobileNav)}
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+                className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+                aria-label={mobileNav ? "Tutup navigasi" : "Buka navigasi"}
               >
                 {mobileNav ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
               </button>
@@ -1934,6 +2056,7 @@ export function DashboardApp() {
                 <span className="text-xs font-bold text-white">SV</span>
               </div>
               <ProjectSelector
+                className="min-w-0 flex-1 sm:flex-none"
                 projects={projects}
                 activeProject={activeProject}
                 onSelect={(p) => handleSelectProject(p)}
@@ -2015,13 +2138,7 @@ export function DashboardApp() {
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <UserMenu
-                user={auth.user}
-                onLogout={() => void handleLogout()}
-                onOpenSettings={handleOpenProjectSettings}
-                onResetWorkspace={() => void handleResetWorkspace()}
-              />
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               {sheetData && (
                 <>
                   <SheetManagerMenu
@@ -2053,7 +2170,9 @@ export function DashboardApp() {
                   <button
                     onClick={() => void handleRefreshData()}
                     disabled={loading}
-                    className="btn-ghost disabled:opacity-50"
+                    className="btn-ghost p-2 disabled:opacity-50 sm:px-3 sm:py-2"
+                    aria-label="Refresh data"
+                    title="Refresh"
                   >
                     <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
                     <span className="hidden sm:inline">Refresh</span>
@@ -2064,7 +2183,9 @@ export function DashboardApp() {
                       href={sheetData.sourceUrl.split(" | ")[0]?.trim() ?? sheetData.sourceUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn-ghost"
+                      className="btn-ghost hidden p-2 sm:inline-flex sm:px-3 sm:py-2"
+                      aria-label="Buka Google Sheet"
+                      title="Buka Sheet"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">Sheet</span>
@@ -2072,6 +2193,12 @@ export function DashboardApp() {
                   )}
                 </>
               )}
+              <UserMenu
+                user={auth.user}
+                onLogout={() => void handleLogout()}
+                onOpenSettings={handleOpenProjectSettings}
+                onResetWorkspace={() => void handleResetWorkspace()}
+              />
             </div>
           </div>
           {error && (
@@ -2104,11 +2231,11 @@ export function DashboardApp() {
             )}
           />
 
-          {/* Mobile nav overlay */}
+          {/* Mobile nav overlay — z above .layer-header (100) so drawer covers sticky topbar */}
           {mobileNav && (
-            <div className="fixed inset-0 z-50 lg:hidden">
+            <div className="fixed inset-0 z-[110] lg:hidden">
               <div
-                className="absolute inset-0 cursor-pointer bg-slate-900/20 backdrop-blur-sm"
+                className="absolute inset-0 cursor-pointer bg-slate-900/40 backdrop-blur-sm"
                 onClick={() => setMobileNav(false)}
               />
               <Sidebar
@@ -2117,12 +2244,13 @@ export function DashboardApp() {
                   handleNavChange(v);
                   setMobileNav(false);
                 }}
+                onClose={() => setMobileNav(false)}
                 hasData={inDataDashboard}
                 rowCount={viewData?.rows.length ?? 0}
                 scopeLabel={null}
                 role={userRole}
                 dashboardOverviewNav={dashboardOverviewNavNode}
-                className="absolute left-0 top-0 h-full w-[260px]"
+                className="absolute left-0 top-0 flex h-full max-h-[100dvh] w-[min(280px,86vw)] shadow-xl"
               />
             </div>
           )}
@@ -2216,9 +2344,9 @@ export function DashboardApp() {
                 />
               )}
 
-              {inDataDashboard && dataAlerts.length > 0 && (
+              {inDataDashboard && combinedAlerts.length > 0 && (
                 <DataAlertsPanel
-                  alerts={dataAlerts}
+                  alerts={combinedAlerts}
                   onRefresh={() => loadSheet(lastUrl)}
                 />
               )}

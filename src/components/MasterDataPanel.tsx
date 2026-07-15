@@ -9,7 +9,7 @@ import type {
 } from "@/lib/remake-types";
 import type { SheetData } from "@/lib/types";
 import {
-  isSystemColumnKey,
+  isColumnVisibleInMasterTable,
   MASTER_ROW_ID,
 } from "@/lib/master-table-import";
 import { randomId } from "@/lib/random-id";
@@ -20,7 +20,14 @@ import {
 } from "@/lib/remake-storage";
 import { MasterDataSourceBanner } from "./MasterDataSourceBanner";
 import { MasterDataComposePanel } from "./MasterDataComposePanel";
+import { ProjectTableRelationsEditor } from "./ProjectTableRelationsEditor";
+import { detectSourcesKind, isDatabaseSourceUrl } from "@/lib/data-source-labels";
+import { fetchDbConnections } from "@/lib/datasource-storage";
+import type { DatabaseConnectionProfile } from "@/lib/types";
+import type { TableRelation } from "@/lib/sql-query-types";
+import { updateProject } from "@/lib/project-storage";
 import { MasterDataLayersPanel } from "./MasterDataLayersPanel";
+import { MasterDataColumnsPanel } from "./MasterDataColumnsPanel";
 import { MasterConceptDialog } from "./MasterConceptDialog";
 import {
   MasterDataConflictPanel,
@@ -34,6 +41,7 @@ import type { MasterSyncConflict, OverviewFilters } from "@/lib/remake-types";
 import {
   applyOverviewFiltersToRows,
   countActiveFilters,
+  pruneFiltersToFilterableColumns,
 } from "@/lib/master-table-filters";
 import {
   RefreshCw,
@@ -65,6 +73,11 @@ interface MasterDataPanelProps {
   sheetUrls?: string[];
   sheetLabels?: Record<string, string>;
   sheetData?: SheetData | null;
+  /** Tabel aktif project database (untuk join SQL → Master Data). */
+  activeDbTables?: string[];
+  activeDbConnectionId?: string | null;
+  tableRelations?: TableRelation[];
+  onTableRelationsChange?: (relations: TableRelation[]) => void;
   onMasterChange?: (master: MasterTable) => void;
   fullView?: boolean;
   onToggleFullView?: () => void;
@@ -82,6 +95,10 @@ export function MasterDataPanel({
   sheetUrls = [],
   sheetLabels = {},
   sheetData,
+  activeDbTables = [],
+  activeDbConnectionId = null,
+  tableRelations: tableRelationsProp,
+  onTableRelationsChange,
   onMasterChange,
   fullView = false,
   onToggleFullView,
@@ -110,10 +127,59 @@ export function MasterDataPanel({
   const [syncMeta, setSyncMeta] = useState<MasterTableSyncMeta | null>(null);
   const [invalidCell, setInvalidCell] = useState<{ rowId: string; columnKey: string } | null>(null);
   const [actionDialogOpen, setActionDialogOpen] = useState(false);
+  const [dbConnection, setDbConnection] = useState<DatabaseConnectionProfile | null>(null);
+  const [tableRelations, setTableRelations] = useState<TableRelation[]>(tableRelationsProp ?? []);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipSave = useRef(false);
   const columnWidthsStorageKey = `master-col-widths:${projectId}`;
   const sortStorageKey = `master-sort:${projectId}`;
+
+  useEffect(() => {
+    setTableRelations(tableRelationsProp ?? []);
+  }, [tableRelationsProp]);
+
+  useEffect(() => {
+    if (!activeDbConnectionId) {
+      setDbConnection(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchDbConnections().then((list) => {
+      if (cancelled) return;
+      setDbConnection(list.find((c) => c.id === activeDbConnectionId) ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDbConnectionId]);
+
+  const googleSheetUrls = useMemo(
+    () => sheetUrls.filter((url) => !isDatabaseSourceUrl(url)),
+    [sheetUrls]
+  );
+
+  const dbTablesForJoin = useMemo(() => {
+    if (activeDbTables.length > 0) return activeDbTables;
+    // Ambil nama tabel dari hash URL postgres://…#table jika ada
+    const fromUrls = sheetUrls
+      .map((u) => u.split("#")[1]?.trim())
+      .filter((t): t is string => Boolean(t));
+    return [...new Set(fromUrls)];
+  }, [activeDbTables, sheetUrls]);
+
+  const isDatabaseProject =
+    Boolean(activeDbConnectionId) ||
+    detectSourcesKind(sheetUrls) === "database" ||
+    sheetUrls.some(isDatabaseSourceUrl);
+
+  const handleTableRelationsChange = useCallback(
+    (next: TableRelation[]) => {
+      setTableRelations(next);
+      onTableRelationsChange?.(next);
+      void updateProject(projectId, { tableRelations: next });
+    },
+    [onTableRelationsChange, projectId]
+  );
 
   const applyMaster = useCallback(
     (master: MasterTable) => {
@@ -121,13 +187,14 @@ export function MasterDataPanel({
       setColumns(
         master.columns.map((col) => ({
           ...col,
-          filterable: true,
+          filterable: col.filterable !== false,
         }))
       );
       setRows(master.rows);
       setSyncMeta(master.syncMeta ?? null);
       setLastSyncedAt(master.syncMeta?.lastSyncedAt ?? null);
       setOpenConflictCount(master.syncMeta?.openConflictCount ?? 0);
+      setColumnFilters((prev) => pruneFiltersToFilterableColumns(prev, master.columns));
       onMasterChange?.(master);
     },
     [onMasterChange]
@@ -160,6 +227,36 @@ export function MasterDataPanel({
       }, 600);
     },
     [persist]
+  );
+
+  const handleToggleColumnFilterable = useCallback(
+    (columnKey: string, enabled: boolean) => {
+      const nextColumns = columns.map((col) =>
+        col.key === columnKey ? { ...col, filterable: enabled } : col
+      );
+      setColumns(nextColumns);
+      if (!enabled) {
+        setColumnFilters((prev) => {
+          if (!(columnKey in prev)) return prev;
+          const next = { ...prev };
+          delete next[columnKey];
+          return next;
+        });
+      }
+      scheduleSave(nextColumns, rows);
+    },
+    [columns, rows, scheduleSave]
+  );
+
+  const handleToggleColumnHiddenInTable = useCallback(
+    (columnKey: string, hidden: boolean) => {
+      const nextColumns = columns.map((col) =>
+        col.key === columnKey ? { ...col, hiddenInTable: hidden } : col
+      );
+      setColumns(nextColumns);
+      scheduleSave(nextColumns, rows);
+    },
+    [columns, rows, scheduleSave]
   );
 
   const loadMaster = useCallback(async () => {
@@ -272,7 +369,17 @@ export function MasterDataPanel({
   }, [sortBy, sortDir, sortStorageKey]);
 
   const visibleColumns = useMemo(
-    () => columns.filter((c) => !isSystemColumnKey(c.key)),
+    () => columns.filter(isColumnVisibleInMasterTable),
+    [columns]
+  );
+
+  const businessColumnCount = useMemo(
+    () => columns.filter((c) => c.key && !c.key.startsWith("_")).length,
+    [columns]
+  );
+
+  const hasJoinSourceColumn = useMemo(
+    () => columns.some((c) => c.key === "_join_source"),
     [columns]
   );
 
@@ -540,7 +647,8 @@ export function MasterDataPanel({
           <h2 className="text-lg font-semibold text-slate-900">Master Data</h2>
           <p className="text-sm text-slate-500">
             {projectName ? `${projectName} · ` : ""}
-            {rows.length.toLocaleString("id-ID")} baris · {visibleColumns.length} kolom
+            {rows.length.toLocaleString("id-ID")} baris · {businessColumnCount} kolom
+            {hasJoinSourceColumn ? " · + _join_source" : ""}
             {conceptCount > 0 && ` · ${conceptCount} konsep`}
             {lastSyncedAt && (
               <span className="text-slate-400">
@@ -610,13 +718,34 @@ export function MasterDataPanel({
         </div>
       )}
 
-      {sheetUrls.length >= 2 && (
-        <MasterDataComposePanel
-          projectId={projectId}
-          sheetUrls={sheetUrls}
-          sheetLabels={sheetLabels}
-          onComposed={() => void loadMaster()}
-        />
+      {isDatabaseProject ? (
+        dbTablesForJoin.length >= 2 ? (
+          <div className="rounded-xl border border-violet-200 bg-violet-50/30 p-4">
+            <ProjectTableRelationsEditor
+              purpose="master"
+              projectId={projectId}
+              dbTables={dbTablesForJoin}
+              relations={tableRelations}
+              connection={dbConnection}
+              onChange={handleTableRelationsChange}
+              onMasterComposed={() => void loadMaster()}
+            />
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-violet-200 bg-violet-50/40 px-4 py-3 text-xs text-violet-900/80">
+            Project database butuh minimal <strong>2 tabel</strong> di sumber untuk join. Tambahkan
+            tabel di pengaturan project, lalu kembali ke sini.
+          </div>
+        )
+      ) : (
+        googleSheetUrls.length >= 2 && (
+          <MasterDataComposePanel
+            projectId={projectId}
+            sheetUrls={googleSheetUrls}
+            sheetLabels={sheetLabels}
+            onComposed={() => void loadMaster()}
+          />
+        )
       )}
 
       <MasterDataConflictPanel
@@ -629,8 +758,31 @@ export function MasterDataPanel({
         <>
           <MasterDataSourceBanner
             rowCount={rows.length}
-            columnCount={visibleColumns.length}
+            columnCount={businessColumnCount}
             filteredPreviewCount={filteredRows.length}
+          />
+          {hasJoinSourceColumn && (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-[11px] text-slate-600 shadow-sm">
+              <p className="font-semibold text-slate-800">
+                Status join (<code className="rounded bg-slate-100 px-1 py-0.5 text-[10px]">_join_source</code>)
+              </p>
+              <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
+                <li>
+                  <span className="font-medium text-emerald-700">joined</span> — kunci cocok, digabung
+                </li>
+                <li>
+                  <span className="font-medium text-amber-700">left_only</span> — hanya sheet kiri (normal di left join)
+                </li>
+                <li>
+                  <span className="font-medium text-sky-700">right_only</span> — hanya sheet kanan
+                </li>
+              </ul>
+            </div>
+          )}
+          <MasterDataColumnsPanel
+            columns={columns}
+            onToggleColumnFilterable={handleToggleColumnFilterable}
+            onToggleColumnHiddenInTable={handleToggleColumnHiddenInTable}
           />
           <MasterDataLayersPanel
             columns={columns}

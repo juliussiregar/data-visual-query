@@ -2,8 +2,16 @@ import type { MasterColumnDef } from "./remake-types";
 
 export type MasterBiLayer = "source" | "transform";
 
+/** Status hasil join (joined / left_only / …) — meta, bukan kolom bisnis. */
+export const JOIN_META_COLUMN_KEY = "_join_source";
+
 export function isBusinessColumn(col: MasterColumnDef): boolean {
   return Boolean(col.key && !col.key.startsWith("_"));
+}
+
+export function isJoinMetaColumn(col: Pick<MasterColumnDef, "key"> | string): boolean {
+  const key = typeof col === "string" ? col : col.key;
+  return key === JOIN_META_COLUMN_KEY;
 }
 
 export function getColumnLayer(col: MasterColumnDef): MasterBiLayer {

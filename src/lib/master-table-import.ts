@@ -32,6 +32,29 @@ export function columnMetaToMasterDef(col: ColumnMeta): MasterColumnDef {
   };
 }
 
+/** Pertahankan preferensi UI kolom (filter overview / tampil tabel) saat re-import by key. */
+export function preserveColumnUiPrefs(
+  incoming: MasterColumnDef[],
+  existing: MasterColumnDef[]
+): MasterColumnDef[] {
+  if (existing.length === 0) return incoming;
+  const prev = new Map(existing.map((col) => [col.key, col]));
+  return incoming.map((col) => {
+    const old = prev.get(col.key);
+    if (!old) return col;
+    return {
+      ...col,
+      filterable: old.filterable,
+      hiddenInTable: old.hiddenInTable,
+    };
+  });
+}
+
+/** Kolom bisnis yang tampil di grid Master Data. */
+export function isColumnVisibleInMasterTable(col: MasterColumnDef): boolean {
+  return !isSystemColumnKey(col.key) && col.hiddenInTable !== true;
+}
+
 export function sheetDataToMasterImport(data: SheetData): {
   columns: MasterColumnDef[];
   rows: Record<string, string>[];
